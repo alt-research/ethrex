@@ -1,0 +1,83 @@
+{
+  "schema": "orbit-d04-manifest-fixtures-v1",
+  "basis": "D09 binary identity plus explicit D04 suffix; old 162 fixtures unchanged",
+  "cases": [
+    {
+      "name": "locked-v2",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": true,
+      "identity_hex": "657468323033302f6f726269742d6d616e69666573742f763100fcf6be6872e91266d3b3d73228f8ffb652668c17c61a17c4349fc810cb3715cf6d7ae71a871da365111111111111111111111111111111111111111111111111111111111111111122222222222222222222222222222222222222222222222222222222222222226e210000000000000400000000000000080000000000000070170000000000000c0000000000000004000000000000000000000000000000040000000000000000000000000085580001006f726269742d72657175657374732d763100faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043",
+      "identity_sha256": "a2c8fad03094433caa275139d32b9c1a6fd97d141502e178b2756f3a1d7f00b2"
+    },
+    {
+      "name": "missing",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"}}",
+      "valid": false
+    },
+    {
+      "name": "null",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":null}",
+      "valid": false
+    },
+    {
+      "name": "old-schema-with-new-profile",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v1\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "unknown-schema",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v3\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "unknown-profile",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"sdk022\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "wrong-lock",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}",
+      "valid": false
+    },
+    {
+      "name": "upper-lock",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"FAA205198B8C7E80A02BA159429CE91679C19F5F28CADAF9F5F1B3C905BD4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "prefixed-lock",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"0xfaa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "missing-lock",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\"}}",
+      "valid": false
+    },
+    {
+      "name": "unknown-property",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\",\"domain\":\"override\"}}",
+      "valid": false
+    },
+    {
+      "name": "mainnet",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"mainnet\",\"slots_per_epoch\":32,\"slot_duration_ms\":12000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "preparation",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"heze_upgrade\",\"preparation_version\":\"0x85580000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":1,\"el_timestamp\":52,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "duplicate-profile",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":{\"profile\":\"bad\",\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    },
+    {
+      "name": "duplicate-top-level",
+      "json": "{\"schema\":\"eth2030-orbit-manifest-v2\",\"lineage\":\"orbit-fcf6be68-xmss023-v1\",\"consensus_revision\":\"fcf6be6872e91266d3b3d73228f8ffb652668c17\",\"crypto_revision\":\"c61a17c4349fc810cb3715cf6d7ae71a871da365\",\"chain_id\":8558,\"genesis_time\":4,\"genesis_validators_root\":\"0x1111111111111111111111111111111111111111111111111111111111111111\",\"execution_genesis_hash\":\"0x2222222222222222222222222222222222222222222222222222222222222222\",\"preset\":\"minimal\",\"slots_per_epoch\":8,\"slot_duration_ms\":6000,\"core_size\":12,\"orbit_size\":4,\"activation_mode\":\"genesis\",\"preparation_version\":\"0x00000000\",\"fork_version\":\"0x85580001\",\"fork_epoch\":0,\"el_timestamp\":4,\"execution_proof\":{\"mode\":\"disabled\"},\"execution_requests\":null,\"execution_requests\":{\"profile\":\"orbit-fcf6be68-sdk023-requests-v1\",\"contract_lock\":\"faa205198b8c7e80a02ba159429ce91679c19f5f28cadaf9f5f1b3c905bd4043\"}}",
+      "valid": false
+    }
+  ]
+}

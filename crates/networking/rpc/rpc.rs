@@ -4290,6 +4290,14 @@ async fn map_engine_requests_with_ingress(
         || req.method.starts_with("engine_forkchoiceUpdated"))
     .then(|| context.blockchain.enter_foreground_activity());
     match req.method.as_str() {
+        "engine_getOrbitManifestV1" => {
+            let manifest = ethrex_vm::orbit::manifest(context.storage.get_chain_config().chain_id)
+                .ok_or_else(|| RpcErr::MethodNotFound(req.method.clone()))?;
+            if req.params.as_ref().is_some_and(|params| !params.is_empty()) {
+                return Err(RpcErr::BadParams("expected no parameters".into()));
+            }
+            Ok(serde_json::from_str(manifest)?)
+        }
         "engine_exchangeCapabilities" => ExchangeCapabilitiesRequest::call(req, context).await,
         "engine_forkchoiceUpdatedV1" => Box::pin(ForkChoiceUpdatedV1::call(req, context)).await,
         "engine_forkchoiceUpdatedV2" => Box::pin(ForkChoiceUpdatedV2::call(req, context)).await,

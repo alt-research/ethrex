@@ -655,6 +655,7 @@ impl NewPayloadV5Request {
 
         // validate the received requests
         validate_execution_requests(&self.execution_requests)?;
+        validate_orbit_requests(&context, &self.execution_requests)?;
 
         let requests_hash = compute_requests_hash(&self.execution_requests);
         // Use the hash computed from the raw RLP bytes as-received.
@@ -706,6 +707,30 @@ impl NewPayloadV5Request {
         .await?;
         serde_json::to_value(payload_status).map_err(|error| RpcErr::Internal(error.to_string()))
     }
+}
+
+// Both the single-request HTTP fast path and ordinary handler call this after
+// EIP-7685 presence and ordering checks. D04 has no Heze migration queues.
+fn validate_orbit_requests(
+    context: &RpcApiContext,
+    requests: &[EncodedRequests],
+) -> Result<(), RpcErr> {
+    if requests.is_empty()
+        || ethrex_vm::orbit::manifest(context.storage.get_chain_config().chain_id).is_none()
+    {
+        return Ok(());
+    }
+    for request in requests {
+        let tag = request.0[0];
+        if tag > 4
+            && !ethrex_vm::orbit::QUEUES
+                .iter()
+                .any(|queue| queue.tag == tag && queue.valid_length(request.0.len() - 1))
+        {
+            return Err(RpcErr::WrongParam("Invalid private D04 request.".into()));
+        }
+    }
+    Ok(())
 }
 
 /// `engine_newPayloadV5` serves Amsterdam blocks only.
@@ -903,6 +928,7 @@ pub(crate) async fn handle_new_payload_v5_raw_json(
             .await
             .map(RpcOutput::Value);
         };
+        validate_orbit_requests(&context, &parts.execution_requests)?;
         let claimed_hash = parts.payload.block_hash;
         let block_number = parts.payload.block_number;
         let lookup =

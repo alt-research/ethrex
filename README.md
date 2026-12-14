@@ -1,3 +1,7 @@
+> **ETH2030 Rust product line** · [中文产品手册](eth2030/docs/zh-CN/README.md) · [Build the private PQ-Orbit client](eth2030/README.md) · [Verified scope](STATUS.md) · [Remaining work](CHECK.md)
+>
+> The upstream Ethrex instructions below build the standard client. The experimental D04 binary has its own workspace, genesis and manifest.
+
 <p align="center">
   <img src="assets/ethrex_banner.jpeg" alt="ethrex banner">
 </p>

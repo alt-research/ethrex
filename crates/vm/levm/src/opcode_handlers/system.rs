@@ -400,11 +400,12 @@ impl OpcodeHandler for OpCallHandler {
         // Defer `Code::clone()` past all gas/capacity/depth/precompile/OutOfFund checks with
         // zero extra `db.codes` hash probes.
         let is_precompile = !is_delegation_7702
-            && precompiles::is_precompile_with_moves(
+            && precompiles::is_precompile_for_chain(
                 &code_address,
                 fork,
                 vm.vm_type,
                 vm.db.precompile_moves.as_deref(),
+                vm.env.chain_id,
             );
         let bytecode = if bytecode_ref.is_none()
             || vm.current_call_frame.depth >= 1024
@@ -582,11 +583,12 @@ impl OpcodeHandler for OpCallCodeHandler {
         )?;
 
         let is_precompile = !is_delegation_7702
-            && precompiles::is_precompile_with_moves(
+            && precompiles::is_precompile_for_chain(
                 &code_address,
                 fork,
                 vm.vm_type,
                 vm.db.precompile_moves.as_deref(),
+                vm.env.chain_id,
             );
         let bytecode = if bytecode_ref.is_none()
             || vm.current_call_frame.depth >= 1024
@@ -747,11 +749,12 @@ impl OpcodeHandler for OpDelegateCallHandler {
         )?;
 
         let is_precompile = !is_delegation_7702
-            && precompiles::is_precompile_with_moves(
+            && precompiles::is_precompile_for_chain(
                 &code_address,
                 fork,
                 vm.vm_type,
                 vm.db.precompile_moves.as_deref(),
+                vm.env.chain_id,
             );
         let skip_code_clone = vm.current_call_frame.depth >= 1024 || is_precompile;
         let bytecode = if skip_code_clone {
@@ -902,11 +905,12 @@ impl OpcodeHandler for OpStaticCallHandler {
         )?;
 
         let is_precompile = !is_delegation_7702
-            && precompiles::is_precompile_with_moves(
+            && precompiles::is_precompile_for_chain(
                 &address,
                 fork,
                 vm.vm_type,
                 vm.db.precompile_moves.as_deref(),
+                vm.env.chain_id,
             );
         let skip_code_clone = vm.current_call_frame.depth >= 1024 || is_precompile;
         let bytecode = if skip_code_clone {

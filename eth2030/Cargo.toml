@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "eth2030-ethrex"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+ethrex = { path = "../cmd/ethrex", default-features = false, features = ["c-kzg", "secp256k1", "rayon", "dev", "rocksdb", "metrics"] }
+ethrex-common = { path = "../crates/common" }
+ethrex-config = { path = "../crates/common/config" }
+ethrex-blockchain = { path = "../crates/blockchain", default-features = false }
+ethrex-metrics = { path = "../crates/blockchain/metrics" }
+ethrex-p2p = { path = "../crates/networking/p2p", default-features = false }
+ethrex-rpc = { path = "../crates/networking/rpc", default-features = false }
+ethrex-storage = { path = "../crates/storage" }
+ethrex-vm = { path = "../crates/vm", default-features = false }
+lean-pq = { git = "https://github.com/leanEthereum/leanVM", rev = "c61a17c4349fc810cb3715cf6d7ae71a871da365", default-features = false }
+clap = { version = "4", features = ["derive"] }
+eyre = "0.6"
+hex = "0.4"
+rayon = "1"
+reqwest = { version = "0.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tracing = "0.1"
+
+[profile.dev]
+debug = 0
+
+[patch.crates-io]
+librocksdb-sys = { git = "https://github.com/lambdaclass/rust-rocksdb.git", rev = "2091be6bbae86c9ca0e5c49ce5ce4d61c04097f2" }
+
+[dev-dependencies]
+k256 = { version = "0.13", features = ["ecdsa"] }
+ethrex-rlp = { path = "../crates/common/rlp" }
+jsonwebtoken = "9"
+tempfile = "3"
+rand = "0.8"
