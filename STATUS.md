@@ -1,5 +1,12 @@
 # ETH2030 on Ethrex
 
+## 2026-12-14 · Fork development branch
+
+Use [alt-research/ethrex@eth2030](https://github.com/alt-research/ethrex/tree/eth2030)
+as the base for ETH2030 changes and pull requests. The initial merge preserves
+the fork's `main` at `fc79886` and the existing client, handbook and D04 evidence
+through `38a1476`. The recorded devnet runs below refer to their original builds.
+
 ## 2026-12-14 · Runbook verification
 
 The [Chinese engineering handbook](eth2030/docs/zh-CN/README.md) covers the
