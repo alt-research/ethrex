@@ -13,6 +13,13 @@
 - [x] Integrate the upstream test tooling and execution changes in stages after the baseline passes.
 - [x] Verify the integrated EF suites, request isolation and product regressions.
 
+## Hegotá and PQ-Orbit pairing
+
+- [x] Publish the qualified EL baseline and verify the remote default branch.
+- [ ] Run the native Lighthouse Orbit lifecycle against the merged EL with fresh test identities.
+- [ ] Exercise the public Hegotá transition over authenticated Engine RPC and compare registration handling against Heze.
+- [ ] Verify the public/private boundary, record the results and document any remaining gaps.
+
 ## Upstream Hegotá integration
 
 - [x] Reproduce the upstream EF suites on `0972f6abe` and record case IDs, counts and skips separately from D04.
