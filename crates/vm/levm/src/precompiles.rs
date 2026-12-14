@@ -364,6 +364,22 @@ impl PrecompileMoves {
     }
 }
 
+/// The private verifier is available only under an installed L1 profile.
+#[inline]
+pub(crate) fn is_precompile_for_chain(
+    address: &Address,
+    fork: Fork,
+    vm_type: VMType,
+    moves: Option<&PrecompileMoves>,
+    chain_id: U256,
+) -> bool {
+    is_precompile_with_moves(address, fork, vm_type, moves)
+        || (*address == crate::orbit::VERIFIER
+            && matches!(vm_type, VMType::L1)
+            && crate::orbit::active(chain_id, fork).is_some()
+            && !moves.is_some_and(|m| m.is_suppressed(address)))
+}
+
 /// [`is_precompile`], honoring any simulation-only precompile relocations.
 ///
 /// With `moves == None` this is exactly [`is_precompile`] — the consensus path.
@@ -766,6 +782,16 @@ fn execute_precompile_inner(
     _stateless_validator: Option<&dyn crate::StatelessValidator>,
     check_native_crypto: bool,
 ) -> Result<Bytes, VMError> {
+    // As for EXECUTE, chain and VM gating happen before dispatch.
+    if address == crate::orbit::VERIFIER
+        && fork == Fork::Amsterdam
+        && let Some(profile) = crate::orbit::installed()
+    {
+        increase_precompile_consumed_gas(crate::orbit::VERIFY_GAS, gas_remaining)?;
+        let mut word = [0u8; 32];
+        word[31] = u8::from((profile.verify)(calldata));
+        return Ok(Bytes::copy_from_slice(&word));
+    }
     // EXECUTE precompile is dispatched before the const table (LStar runtime gate;
     // L1-only enforcement is at the is_precompile call site).
     if fork >= Fork::LStar && address == EXECUTE.address {

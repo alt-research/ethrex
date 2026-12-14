@@ -898,6 +898,24 @@ pub async fn init_l1(
     Arc<Blockchain>,
     P2PContext,
 )> {
+    init_l1_with_genesis(opts, log_filter_handler, None).await
+}
+
+/// Reuse a validated genesis in embedded clients without reopening its source file.
+pub async fn init_l1_with_genesis(
+    opts: Options,
+    log_filter_handler: Option<reload::Handle<EnvFilter, Registry>>,
+    genesis: Option<Genesis>,
+) -> eyre::Result<(
+    PathBuf,
+    CancellationToken,
+    CancellationToken,
+    PeerTable,
+    SharedLocalNode,
+    Store,
+    Arc<Blockchain>,
+    P2PContext,
+)> {
     let network = get_network(&opts);
     let datadir = crate::cli::compute_effective_datadir(&opts.datadir, &network, opts.dev);
 
@@ -909,7 +927,10 @@ pub async fn init_l1(
         init_datadir(&datadir);
     }
 
-    let genesis = network.get_genesis()?;
+    let genesis = match genesis {
+        Some(g) => g,
+        None => network.get_genesis()?,
+    };
     display_chain_initialization(&genesis);
     debug!("Preloading KZG trusted setup");
     ethrex_crypto::kzg::warm_up_trusted_setup();

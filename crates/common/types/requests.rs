@@ -69,11 +69,14 @@ pub enum Requests {
     Consolidation(Vec<u8>),
     BuilderDeposit(Vec<u8>),
     BuilderExit(Vec<u8>),
+    /// Private ETH2030 D04 requests, already packed by the state transition.
+    Orbit(EncodedRequests),
 }
 
 impl Requests {
     pub fn encode(&self) -> EncodedRequests {
         let bytes: Vec<u8> = match self {
+            Requests::Orbit(encoded) => return encoded.clone(),
             Requests::Deposit(deposits) => {
                 let deposit_data = deposits.iter().flat_map(|d| d.to_summarized_byte_array());
                 std::iter::once(DEPOSIT_TYPE).chain(deposit_data).collect()

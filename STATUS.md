@@ -1,5 +1,39 @@
 # ETH2030 on Ethrex
 
-Local experimental Rust product line based on lambdaclass/ethrex at
-00d33a6802f079ef16293e61c42980dbcd8b8a45. No changes to the Go client
-or Lighthouse are required to inspect this branch. See CHECK.md.
+## 2026-12-14 · Private D04 milestone
+
+This branch adds a separately built Rust L1 product based on lambdaclass/ethrex
+`00d33a6802f079ef16293e61c42980dbcd8b8a45`. See the [runbook](eth2030/README.md)
+and [remaining work](CHECK.md). The existing Go client and Lighthouse source trees are unchanged.
+
+### Evidence
+
+On Apple Silicon, the product build, formatting, Clippy with warnings denied and
+seven Rust tests passed. The tests include 15 cross-language manifest cases,
+real SDK023 validator, builder and exit vectors, canonical deposit byte checks,
+invalid inputs, a forged request commitment, capped queue carry-over, BAL import,
+authenticated Engine round trips, a switch between competing L1 blocks and an
+unconfigured process using the same chain ID.
+
+Two separate loopback networks each ran one Ethrex EL, one Lighthouse BN and one
+native VC controlling 32 initial validators. The minimal preset used 6-second slots,
+8-slot epochs, 12 core and 4 rotating voters. Both reached slot 36, EL height 36 and
+finalized epoch 2. All processes stopped. Each EL was reopened separately after the
+run and all 36 canonical parent links, timestamps and 37 observed head hashes were verified.
+
+| Run | Evidence |
+| --- | --- |
+| Fresh genesis | [Slot trace](eth2030/evidence/2026-12-14/baseline/trace.json) and [reopen check](eth2030/evidence/2026-12-14/baseline/audit.json) |
+| Fresh pending identity | [Slot trace](eth2030/evidence/2026-12-14/lifecycle/trace.json) and [reopen check with receipts](eth2030/evidence/2026-12-14/lifecycle/audit.json) |
+
+In the second run the EL included preregistration at block 1 and a 32 test ETH deposit at
+block 3. Lighthouse reflected the preregistration at slot 2 and consumed it at slot 4.
+The EL restarted against the same database at slot 8. At slot 32 the pending count fell
+to zero and the registry grew from 32 to 33. EL samples at slots 30 and 32 were one
+block behind the BN and caught up at the following sample. Both receipts persisted.
+
+The two campaigns used the development binary during implementation. The final binary
+reopened both databases after tightening chain-configuration checks. The public evidence
+contains no keys or signing records. Registry admission is the last observed step for
+the new identity. Its activation, finalized duties and exit are unverified. Head selection
+was controlled. No mainnet, general fork-choice, PQ account or proof claim follows from these runs.

@@ -109,6 +109,7 @@ pub mod memory;
 pub mod opcode_handlers;
 pub mod opcode_tracer;
 pub mod opcodes;
+pub mod orbit;
 pub mod precompiles;
 pub mod tracing;
 pub mod utils;

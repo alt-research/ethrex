@@ -20,7 +20,7 @@ pub use backends::{
 };
 pub use db::{DynVmDatabase, VmAccountStateWithRootHint, VmDatabase, VmStorageRootHint};
 pub use errors::{EvmError, SimulationTxError};
-pub use ethrex_levm::StatelessValidator;
+pub use ethrex_levm::{StatelessValidator, orbit};
 /// Sentinel emitter address for `eth_simulateV1` traceTransfers logs,
 /// re-exported so callers can filter them out of receipts/blooms.
 pub use ethrex_levm::constants::TRACE_TRANSFER_ADDRESS;

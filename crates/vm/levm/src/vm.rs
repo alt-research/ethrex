@@ -4228,11 +4228,12 @@ impl<'a> VM<'a> {
     /// `movePrecompileToAddress`. Identical to the plain check on consensus paths,
     /// where `db.precompile_moves` is `None`.
     pub(crate) fn address_is_precompile(&self, address: &Address) -> bool {
-        precompiles::is_precompile_with_moves(
+        precompiles::is_precompile_for_chain(
             address,
             self.env.config.fork,
             self.vm_type,
             self.db.precompile_moves.as_deref(),
+            self.env.chain_id,
         )
     }
 
@@ -6357,6 +6358,9 @@ impl Substate {
             initial_access_list_addresses,
         );
         substate.warm_tx_sender_and_coinbase(env.origin, env.coinbase);
+        if crate::orbit::active(env.chain_id, env.config.fork).is_some() {
+            substate.accessed_addresses.insert(crate::orbit::VERIFIER);
+        }
 
         Ok(substate)
     }
@@ -6518,6 +6522,9 @@ impl Substate {
         self.fork = env.config.fork;
 
         self.warm_tx_sender_and_coinbase(env.origin, env.coinbase);
+        if crate::orbit::active(env.chain_id, env.config.fork).is_some() {
+            self.accessed_addresses.insert(crate::orbit::VERIFIER);
+        }
         for (address, keys) in tx.access_list() {
             self.accessed_addresses.insert(*address);
             if keys.is_empty() {

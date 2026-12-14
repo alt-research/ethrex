@@ -1,7 +1,7 @@
 use clap::Parser;
 use ethrex::{
     cli::CLI,
-    initializers::{init_l1, init_tracing},
+    initializers::{init_l1_with_genesis, init_tracing},
     utils::{NodeConfigFile, get_client_version, is_memory_datadir, store_node_config_file},
 };
 use ethrex_blockchain::Blockchain;
@@ -306,8 +306,16 @@ fn default_tokio_threads(fast_cpus: usize) -> usize {
 }
 
 fn main() -> eyre::Result<()> {
+    run(CLI::parse(), |_| Ok(None))
+}
+
+pub fn run(
+    mut cli: CLI,
+    prepare: impl FnOnce(
+        &mut ethrex::cli::Options,
+    ) -> eyre::Result<Option<ethrex_common::types::Genesis>>,
+) -> eyre::Result<()> {
     let _ = ethrex_metrics::init_boot_instant();
-    let CLI { opts, command } = CLI::parse();
 
     let fast_cpus = ethrex_common::utils::effective_fast_cpus();
     let rayon_threads = resolve_rayon_thread_count_override(
@@ -342,12 +350,21 @@ fn main() -> eyre::Result<()> {
         .build_global()
         .expect("failed to build rayon threadpool");
 
+    // Genesis hashing can use Rayon, so run embedded validation after pool setup.
+    let genesis = prepare(&mut cli.opts)?;
+    let CLI { opts, command } = cli;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(tokio_threads)
         .enable_all()
         .build()?;
 
-    runtime.block_on(async_main(opts, command, rayon_threads, tokio_threads))
+    runtime.block_on(async_main(
+        opts,
+        command,
+        rayon_threads,
+        tokio_threads,
+        genesis,
+    ))
 }
 
 async fn async_main(
@@ -355,6 +372,7 @@ async fn async_main(
     command: Option<ethrex::cli::Subcommand>,
     rayon_threads: usize,
     tokio_threads: usize,
+    genesis: Option<ethrex_common::types::Genesis>,
 ) -> eyre::Result<()> {
     if let Some(subcommand) = command {
         return subcommand.run(&opts).await;
@@ -376,7 +394,9 @@ async fn async_main(
         "ethrex version: {} (rayon_threads={rayon_threads}, tokio_threads={tokio_threads})",
         get_client_version()
     );
-    tokio::spawn(periodically_check_version_update());
+    if genesis.is_none() {
+        tokio::spawn(periodically_check_version_update());
+    }
 
     let (
         datadir,
@@ -387,7 +407,7 @@ async fn async_main(
         store,
         blockchain,
         p2p_context,
-    ) = init_l1(opts, Some(log_filter_handler)).await?;
+    ) = init_l1_with_genesis(opts, Some(log_filter_handler), genesis).await?;
 
     let mut signal_terminate = signal(SignalKind::terminate())?;
 

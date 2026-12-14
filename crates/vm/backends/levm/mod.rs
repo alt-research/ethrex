@@ -19882,6 +19882,7 @@ struct SystemRequestsData {
     withdrawals_data: Vec<u8>,
     consolidation_data: Vec<u8>,
     amsterdam_builder_data: Option<(Vec<u8>, Vec<u8>)>,
+    orbit: Vec<Requests>,
 }
 
 /// Runs the DB-mutating Prague/Amsterdam system request calls (`read_withdrawal_requests`,
@@ -19924,7 +19925,42 @@ fn extract_system_requests_levm(
     } else {
         None
     };
+    let mut orbit = Vec::new();
+    if ethrex_levm::orbit::active(chain_config.chain_id.into(), fork).is_some() {
+        for queue in ethrex_levm::orbit::QUEUES {
+            let address = queue.address();
+            if db.get_account_code(address)?.is_empty() {
+                return Err(EvmError::SystemContractCallFailed(format!(
+                    "missing D04 queue {address}"
+                )));
+            }
+            let report = generic_system_contract_levm(
+                header,
+                Bytes::new(),
+                db,
+                address,
+                SYSTEM_ADDRESS,
+                vm_type,
+                crypto,
+            )?;
+            let data = &report.output;
+            if !report.is_success() || !queue.valid_length(data.len()) {
+                return Err(EvmError::SystemContractCallFailed(format!(
+                    "invalid D04 output at {address}"
+                )));
+            }
+            if !data.is_empty() {
+                let mut payload = Vec::with_capacity(1 + data.len());
+                payload.push(queue.tag);
+                payload.extend_from_slice(data);
+                orbit.push(Requests::Orbit(
+                    ethrex_common::types::requests::EncodedRequests(payload.into()),
+                ));
+            }
+        }
+    }
     Ok(Some(SystemRequestsData {
+        orbit,
         withdrawals_data,
         consolidation_data,
         amsterdam_builder_data,
@@ -19952,6 +19988,7 @@ fn finish_all_requests_levm(
         requests.push(Requests::from_builder_deposit_data(builder_deposit_data));
         requests.push(Requests::from_builder_exit_data(builder_exit_data));
     }
+    requests.extend(sys.orbit);
     Ok(requests)
 }
 

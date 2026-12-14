@@ -66,7 +66,12 @@ impl RpcHandler for ExchangeCapabilitiesRequest {
             })
     }
 
-    async fn handle(&self, _context: RpcApiContext) -> Result<Value, RpcErr> {
+    async fn handle(&self, context: RpcApiContext) -> Result<Value, RpcErr> {
+        if ethrex_vm::orbit::manifest(context.storage.get_chain_config().chain_id).is_some() {
+            let mut capabilities = CAPABILITIES.to_vec();
+            capabilities.push("engine_getOrbitManifestV1");
+            return Ok(json!(capabilities));
+        }
         Ok(json!(CAPABILITIES))
     }
 }
