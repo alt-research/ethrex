@@ -63,6 +63,21 @@ fn sdk023_vectors() {
 }
 
 #[test]
+fn amsterdam_genesis_stays_identical_across_upstream_forks() {
+    // Fixed input and outputs from the pre-Hegota ETH2030 binary at 948984e1.
+    let root = H256::repeat_byte(0x22);
+    let g = genesis(31580, 1770000000, root).unwrap();
+    assert_eq!(
+        format!("{:#x}", g.get_block().hash()),
+        "0xbea7626f22f6ff7ca6e71583129531c7b8d9ace3064ca768f9098cbd91fc8f13"
+    );
+    assert_eq!(
+        Manifest::new(&g, root, 12, 4).validate(&g).unwrap(),
+        "df6bdfdc70af60952ee0b9df323ee3e9c882388be0e4c35c274d6f45dd6583b1"
+    );
+}
+
+#[test]
 fn reject_mismatched_and_rehashed_genesis() {
     let root = H256::repeat_byte(0x22);
     let mut g = genesis(31580, 1770000000, root).unwrap();

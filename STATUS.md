@@ -1,5 +1,13 @@
 # ETH2030 on Ethrex
 
+## 2026-12-14 · Hegotá devnet-0 control
+
+The [pinned upstream control](eth2030/evidence/2026-12-14/hegota.md)
+passed the focused State, Blockchain and Engine runs, including strict
+Engine validation. The D04 generator now selects Amsterdam contracts by
+fork. Its pre-integration genesis and manifest are covered by a fixed
+regression test. All eight local product tests passed before the port.
+
 ## 2026-12-14 · Ethrex development history
 
 The upstream review covered test infrastructure, VM adoption, fork tracking, Hegotá integration

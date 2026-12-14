@@ -2,11 +2,11 @@
 use ethrex_common::{
     Address, H256, U256,
     constants::MAINNET_DEPOSIT_CONTRACT_ADDRESS,
-    types::{Genesis, GenesisAccount},
+    types::{Fork, Genesis, GenesisAccount},
 };
 use ethrex_vm::{
     orbit::{self, QUEUES, VERIFIER},
-    system_contracts::SYSTEM_CONTRACTS,
+    system_contracts::system_contracts_for_fork,
 };
 use eyre::{Result, ensure};
 use lean_pq::xmss;
@@ -255,11 +255,14 @@ fn contracts(root: H256) -> Result<BTreeMap<Address, GenesisAccount>> {
 
 pub fn genesis(chain_id: u64, timestamp: u64, root: H256) -> Result<Genesis> {
     let mut g: Genesis = serde_json::from_str(include_str!("../../fixtures/genesis/l1-bal.json"))?;
-    g.alloc
-        .retain(|a, _| SYSTEM_CONTRACTS.iter().any(|sc| sc.address == *a));
+    // D04 freezes Amsterdam. Later predeploys must not change its genesis root.
+    let predeploys: Vec<_> = system_contracts_for_fork(Fork::Amsterdam)
+        .map(|contract| contract.address)
+        .collect();
+    g.alloc.retain(|address, _| predeploys.contains(address));
     g.alloc.extend(contracts(root)?);
     ensure!(
-        g.alloc.len() == SYSTEM_CONTRACTS.len() + QUEUES.len(),
+        g.alloc.len() == predeploys.len() + QUEUES.len(),
         "incomplete Amsterdam predeploy set"
     );
     g.config.chain_id = chain_id;

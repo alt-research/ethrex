@@ -6,6 +6,13 @@
 - [x] Map the upstream implementation and review sequence to ETH2030 with independent checks.
 - [x] Verify the upstream references, local build and regression tests.
 
+## Hegotá devnet-0 execution
+
+- [x] Pin upstream and verify the official base and Hegotá fixture archives.
+- [ ] Run state, blockchain, Engine and strict Engine on unmodified upstream.
+- [ ] Integrate the upstream test tooling and execution changes in stages after the baseline passes.
+- [ ] Verify the integrated EF suites, request isolation and product regressions.
+
 ## Upstream Hegotá integration
 
 - [ ] Reproduce the upstream EF suites on `0972f6abe` and record case IDs, counts and skips separately from D04.
