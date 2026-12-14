@@ -13,6 +13,19 @@ PROJECTS = ROOT.parent.parent
 REVISION = "fcf6be6872e91266d3b3d73228f8ffb652668c17"
 
 
+def execution_head(read_head, slot, contiguous, timeout=4):
+    """The BN can publish its slot before forkchoice reaches the EL."""
+    deadline = time.monotonic() + timeout
+    while True:
+        head = read_head()
+        height = int(head["number"], 16)
+        if not contiguous or height == slot:
+            return head
+        if height > slot or time.monotonic() >= deadline:
+            raise RuntimeError(f"expected execution height {slot}, observed {height}")
+        time.sleep(0.1)
+
+
 def run(args, root):
     sys.path.insert(0, str(args.lab))
     from d01_reference_fixtures import spec_copy, validate_checkout
@@ -139,7 +152,10 @@ def run(args, root):
             slot = int(current["slot"])
             if slot > last:
                 last, deadline = slot, time.monotonic()+55
-                head = rpc(url, "eth_getBlockByNumber", ["latest", False])
+                head = execution_head(
+                    lambda: rpc(url, "eth_getBlockByNumber", ["latest", False]),
+                    slot, args.contiguous,
+                )
                 point = dict(slot=slot, finalized=int(current["finalized_epoch"]),
                              height=int(head["number"],16), block=head["hash"])
                 if args.lifecycle:
@@ -185,6 +201,8 @@ if __name__ == "__main__":
     parser.add_argument("--bin", type=Path, default=ROOT/"target/debug")
     parser.add_argument("--slots", type=int, default=36, choices=range(1, 161))
     parser.add_argument("--lifecycle", action="store_true")
+    parser.add_argument("--contiguous", action="store_true",
+                        help="require one canonical execution block per slot for audit.py")
     args = parser.parse_args()
     if args.lifecycle and args.slots < 12:
         parser.error("use at least 12 slots for the lifecycle run")
