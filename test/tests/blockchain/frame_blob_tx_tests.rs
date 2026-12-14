@@ -96,6 +96,38 @@ fn frame_tx_with_one_blob(chain_id: u64) -> (FrameTransaction, BlobsBundle) {
 }
 
 #[tokio::test]
+async fn frame_blob_announcements_match_the_full_network_wrapper() {
+    use ethrex_p2p::rlpx::eth::{
+        eth72::transactions::NewPooledTransactionHashes72,
+        transactions::{GetPooledTransactions, NewPooledTransactionHashes},
+    };
+
+    let (store, chain_id) = setup_store().await;
+    let chain = Blockchain::default_with_store(store);
+    let (frame, bundle) = frame_tx_with_one_blob(chain_id);
+    let tx = Transaction::FrameTransaction(frame);
+    let hash = chain
+        .add_blob_transaction_to_pool(tx.clone(), bundle.clone())
+        .await
+        .unwrap();
+
+    let request = GetPooledTransactions::new(1, vec![hash]);
+    let response = request.handle(&chain, true).unwrap();
+    let [wrapped] = response.pooled_transactions.as_slice() else {
+        panic!("expected the complete frame wrapper");
+    };
+    assert_eq!(wrapped.blob_parts().unwrap().1, &bundle);
+    let wire_size = wrapped.encode_canonical_to_vec().len();
+    let v71 = NewPooledTransactionHashes::from_transactions([&tx], &chain).unwrap();
+    let v72 = NewPooledTransactionHashes72::from_transactions([&tx], &chain).unwrap();
+    assert_eq!(v71.transaction_hashes, [hash]);
+    assert_eq!(v72.transaction_hashes, [hash]);
+    assert_eq!(v71.transaction_sizes, [wire_size]);
+    assert_eq!(v72.transaction_sizes, [wire_size]);
+    assert_eq!(v72.cell_mask, None);
+}
+
+#[tokio::test]
 async fn a_frame_tx_with_blobs_is_built_with_its_blob_gas_and_sidecar_and_the_block_imports() {
     let (store, chain_id) = setup_store().await;
     let blockchain = Blockchain::default_with_store(store.clone());
