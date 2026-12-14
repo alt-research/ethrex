@@ -1,5 +1,24 @@
 # ETH2030 on Ethrex
 
+## Ethrex development history
+
+- [x] Reconstruct the upstream release, main and devnet history from primary sources.
+- [x] Map the upstream implementation and review sequence to ETH2030 with independent checks.
+- [x] Verify the upstream references, local build and regression tests.
+
+## Upstream Hegotá integration
+
+- [ ] Reproduce the upstream EF suites on `0972f6abe` and record case IDs, counts and skips separately from D04.
+- [ ] Compare the product workspace to the PR base and the pinned upstream reference. Verify the Frame transaction path before adding the public registration queues.
+- [ ] Run the fork transition, standard and strict Engine suites, and independent CL pairings on the candidate revision.
+
+## December 14 research review
+
+- [x] Trace historical Go, Lighthouse and Ethrex findings to versioned evidence.
+- [x] Check the EF roadmap, ACD decisions, devnet profiles and open specification changes.
+- [x] Document implementation priorities, unresolved choices and measurable acceptance criteria.
+- [x] Check the research findings and verify the local product build and tests.
+
 ## Private D04 execution
 
 - [x] Preserve upstream revision, isolate the product build and smoke-test the node.

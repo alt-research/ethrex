@@ -1,5 +1,28 @@
 # ETH2030 on Ethrex
 
+## 2026-12-14 · Ethrex development history
+
+The upstream review covered test infrastructure, VM adoption, fork tracking, Hegotá integration
+and release qualification. Across 42 merge previews, the first Frame
+revision (`ec4265e95`) accounted for 10 conflict paths on both baselines.
+The first EIP-8483 revision (`9f9aa6ae5`) added the requests path on
+`7e8b5db`. Verified the commands against the pinned Makefiles. Formatting,
+locked build and seven product tests passed. No protocol or CI changes
+were made. Upstream EF suites and multi-client qualification remain pending.
+
+## 2026-12-14 · EF roadmap and historical evidence review
+
+The protocol review compared the Hegotá devnet-0 baseline, PQ Orbit proposals and private D04.
+A read-only merge preview against upstream `0972f6a` identified 10 conflict
+paths on `fc79886` and 11 on `7e8b5db`. No upstream change was merged.
+
+Offline replay of the Go/Lighthouse evidence at Go `a6b943f6` verified
+6,549 SDK checks across seven bundles. Strict coverage on three windows
+still failed for 52 of 2,549 PTC duties (exit 3). The four SSZ container
+samples had equal bytes and different roots. These results are separate
+from the Rust product build and seven passing local tests. No new network
+was launched and no release profile changed.
+
 ## 2026-12-14 · Documentation
 
 The [English runbook](eth2030/README.md) is the in-repository entry point for the Rust client. Localized material is maintained outside the repository.
