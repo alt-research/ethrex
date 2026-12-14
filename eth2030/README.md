@@ -1,6 +1,6 @@
 # ETH2030 on Ethrex
 
-[中文产品手册](docs/zh-CN/README.md) · [协议与接口](docs/zh-CN/02-protocol.md) · [构建与联调](docs/zh-CN/03-runbook.md) · [验收证据](docs/zh-CN/04-evidence.md) · [交付路线](docs/zh-CN/05-roadmap.md)
+[Verified scope](../STATUS.md) | [Development checklist](../CHECK.md)
 
 This experimental Rust execution client runs **fresh private D04 networks** with the Lighthouse Orbit beacon node and native validator client. The EL operates on public data. Lighthouse owns the validator keys, scheduling, SSZ transitions, fork choice and finality. Test funds only.
 

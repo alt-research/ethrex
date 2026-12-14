@@ -25,10 +25,6 @@
 - [ ] Qualify FOCIL, ePBS, BAL, Engine versions, JSON-RPC and historical sync with the intended fork combination.
 - [ ] Build repeatable Linux images and CI. Publish compatibility and performance evidence before considering any default switch.
 
-## Chinese engineering documentation
+## Documentation
 
-- [x] Map architecture, custody and product boundaries to implementation files.
-- [x] Document the frozen manifest, queue encoding and consensus lifecycle.
-- [x] Verify operator commands, evidence interpretation and recovery limits.
-- [x] Separate public profile migration, interoperability and performance gates.
-- [x] Check links, code examples, evidence summaries and Rust regression tests.
+- [x] Keep project documentation in English and maintain Chinese-language material outside the repository.
