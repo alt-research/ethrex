@@ -11,13 +11,14 @@
 - [x] Pin upstream and verify the official base and Hegotá fixture archives.
 - [x] Run state, blockchain, Engine and strict Engine on unmodified upstream.
 - [x] Integrate the upstream test tooling and execution changes in stages after the baseline passes.
-- [ ] Verify the integrated EF suites, request isolation and product regressions.
+- [x] Verify the integrated EF suites, request isolation and product regressions.
 
 ## Upstream Hegotá integration
 
-- [ ] Reproduce the upstream EF suites on `0972f6abe` and record case IDs, counts and skips separately from D04.
-- [ ] Compare the product workspace to the PR base and the pinned upstream reference. Verify the Frame transaction path before adding the public registration queues.
-- [ ] Run the fork transition, standard and strict Engine suites, and independent CL pairings on the candidate revision.
+- [x] Reproduce the upstream EF suites on `0972f6abe` and record case IDs, counts and skips separately from D04.
+- [x] Compare the product workspace to the PR base and the pinned upstream reference. Verify Frame execution, fee accounting and public registration queues.
+- [x] Run the fork transition, standard and strict Engine suites on the integrated execution layer.
+- [ ] Run independent CL pairings and verify registration consumption across the transition.
 
 ## December 14 research review
 

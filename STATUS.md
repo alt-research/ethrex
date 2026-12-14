@@ -9,6 +9,12 @@ a slot warmth rollback error during integration. The fix passed all 231
 Frame Blockchain files. The locked product build and nine product tests
 passed, including the two-block EIP-8483 dequeue and D04 isolation tests.
 
+The final combined suites matched the control. State passed 107,875 cases,
+Blockchain passed 18,456 files, and Engine passed 122,331 cases in each of
+normal and strict modes. All Hegotá file and case-ID digests matched.
+The four library suites passed 1,023 tests and the filtered integration
+suite passed 269. Independent consensus-client pairing remains open.
+
 ## 2026-12-14 · Hegotá devnet-0 control
 
 The [pinned upstream control](eth2030/evidence/2026-12-14/hegota.md)

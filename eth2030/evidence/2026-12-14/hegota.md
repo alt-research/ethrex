@@ -43,6 +43,17 @@ The unmodified control passed State (107,875 cases), Blockchain (18,456 files), 
 
 The local merge `bde3e455f` has parents `96f6a7256` and `0972f6abe`. It keeps the post-divergence VM optimizations, transaction admission and P2P announcement code. Public registration requests are fork-gated. The private D04 profile stays on Amsterdam, with a fixed genesis and a separate verifier.
 
+### Final combined suites
+
+| Official fixture runner | Control | ETH2030 | Unit |
+| --- | ---: | ---: | --- |
+| State | 107,875 / 107,875 | 107,875 / 107,875 | Cases |
+| Blockchain | 18,456 / 18,456 | 18,456 / 18,456 | Files |
+| Engine | 122,331 / 122,331 | 122,331 / 122,331 | Cases in 14,198 files |
+| Strict Engine | 122,331 / 122,331 | 122,331 / 122,331 | Same cases with exception matching |
+
+All four candidate runs completed with zero failures. The final State run started without a report cache. Both Engine modes reported zero skipped and zero filtered fixture cases. The combined suite includes the Hegotá overlay, the Amsterdam transition, and the BPO changes where applicable. The product tests and fixture counts are separate.
+
 ### Input identity
 
 For each runner, sort the JSON paths in the overlaid `for_*bogota*` trees. For each file, append its UTF-8 relative path, one zero byte and the raw SHA-256 digest of the file to a SHA-256 stream. Paths are relative to `vectors/state_tests` for State and `vectors/eest` for the other two runners. All three digests matched between the control and the candidate.
@@ -52,6 +63,14 @@ For each runner, sort the JSON paths in the overlaid `for_*bogota*` trees. For e
 | State | `e4c7641c27739c2637a0a82e3aeb235410b7b1d6def6939687ad1b020c7f6a8c` |
 | Blockchain | `0ea938562b36d0a141bdd963ab4203db2b124d3de86d78ad6315e579b216672e` |
 | Engine | `235e8ee53c6ee661c6a5c08afb7cbbbf41077e0705479b8059a3faa2e023ffdb` |
+
+The case inventories also matched. For each file in the same order, sort its top-level JSON keys and hash the UTF-8 rows `relative_path<TAB>case_id<LF>`. The IDs include the parametrized fork and test variant.
+
+| Runner | IDs | SHA-256 of sorted inventory |
+| --- | ---: | --- |
+| state | 28,498 | `813d5a425ddde3f35c3aaa0e8674aa93b95004ca24eac5b276ce145ebb71954c` |
+| blockchain | 38,684 | `d657241c93242d0dfd14eef6e8b59e07a76a93a2bf86c74fca4e35d07d9cfadc` |
+| engine | 38,733 | `5ac5c12a5d1925dea21fcf30ffb3e3bfe6570caa098a20e975d05400a3126923` |
 
 ### Regression discovered during integration
 
@@ -63,3 +82,26 @@ The first combined Blockchain run failed two files, `hasclaim/hasclaim_after_rev
 ```
 
 The product regression seeds one record in each public EIP-8483 predeploy using the upstream Hegotá genesis with chain ID 31580. It verifies the ordered bytes of requests 5 and 6, imports the payload and checks that the second block emits no duplicates. This checks dequeue and import. It bypasses registration admission by seeding the queues. A separate test process installs the D04 profile and checks its Hegotá gate.
+
+## Local regression coverage
+
+```sh
+export CARGO_PROFILE_DEV_DEBUG=0 RUST_TEST_THREADS=5
+cargo test --locked -p ethrex-test --test ethrex_tests --features c-kzg -- eip8141 eip8483 eip7851 eip8151 frame
+cargo test --locked --lib -p ethrex-p2p -p ethrex-levm -p ethrex-common -p ethrex-blockchain --no-fail-fast
+```
+
+| Scope | Passed | Notes |
+| --- | ---: | --- |
+| Filtered integration tests | 269 | 1,335 tests outside the selection |
+| Blockchain library | 321 | Includes Frame replacement fee budgets |
+| Common library | 275 | Includes independent Frame receipt encoding for both gas dimensions |
+| LEVM library | 212 | Includes substate and pooled execution tests |
+| P2P library | 215 | Includes proof frame byte accounting |
+| ETH2030 product | 9 | Includes authenticated Engine round trip and public/private fork isolation |
+
+The P2P integration regression compares the eth/71 and eth/72 announcement sizes with the encoded network response for a Frame transaction with blobs. It checks the full sidecar and the absence of a type-3 cell mask. The frame fee and receipt follow-up changes in `8927ca144` only update unit tests.
+
+## Qualification boundary
+
+This is a native, stateful execution-layer result against the pinned devnet rules. See [upstream scope notes](../../../docs/hegota-devnet-0.md#known-scope-notes--limitations) for the stateless SSZ, guest execution and paymaster gaps. A separate live CL pairing must verify the Engine handshake, the transition, and registration request consumption before a network trial. The D04 tests have their own chain configuration and do not exercise PQ-Orbit consensus, validator rotation or finality.
