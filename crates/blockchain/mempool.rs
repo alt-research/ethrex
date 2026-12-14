@@ -14,8 +14,9 @@ use ethrex_common::{
     seeded_hash::{SeededHashMap, SeededHashSet},
     types::{
         BYTES_PER_CELL, Blob, BlobTuple, BlobsBundle, BlockHeader, CELLS_PER_EXT_BLOB, ChainConfig,
-        Commitment, FRAME_TX_MAX_PENDING_NONCANONICAL_PAYMASTER, Fork, MempoolTransaction, Proof,
-        Transaction, TxType, kzg_commitment_to_versioned_hash,
+        Commitment, FRAME_TX_MAX_PENDING_NONCANONICAL_PAYMASTER, FRAME_TX_MAX_PENDING_PER_SIGNER,
+        FRAME_TX_MAX_PENDING_PER_SIGNER_OTHER_DIGEST, Fork, MempoolTransaction, Proof, Transaction,
+        TxType, kzg_commitment_to_versioned_hash,
     },
     utils::keccak,
 };
@@ -172,6 +173,38 @@ pub struct FramePaymasterReservation {
     /// against the live reservation map without an async storage read while
     /// holding the write lock.
     pub paymaster_balance: U256,
+    /// The addresses the validation prefix recovers with `ecrecover`, each
+    /// listed once (EIP-8151).
+    pub signer_dependencies: Vec<SignerDependency>,
+}
+
+/// An address a pending frame transaction's validation prefix recovers with
+/// `ecrecover`, other than its sender (EIP-8151). A change of that address's
+/// code class can invalidate the transaction, so the pool limits how many
+/// pending transactions depend on one address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SignerDependency {
+    pub signer: Address,
+    /// Whether the recovery was over the transaction's signature hash, which
+    /// only the key holder can produce; other recoveries take a smaller share.
+    pub over_sig_hash: bool,
+    /// The paymaster whose pay frame made the recovery, if a pay frame made it:
+    /// such recoveries count once per paymaster, apart from the others.
+    pub paymaster: Option<Address>,
+}
+
+impl SignerDependency {
+    fn share(&self) -> (Address, bool) {
+        (self.signer, self.over_sig_hash)
+    }
+
+    fn limit(&self) -> usize {
+        if self.over_sig_hash {
+            FRAME_TX_MAX_PENDING_PER_SIGNER
+        } else {
+            FRAME_TX_MAX_PENDING_PER_SIGNER_OTHER_DIGEST
+        }
+    }
 }
 
 /// A pending frame transaction's revalidation descriptor: `(hash, sender,
@@ -335,6 +368,14 @@ struct MempoolInner {
     /// removal path can decrement the other maps and the post-block revalidation
     /// can bound its affected set. Populated on insert; removed on removal.
     frame_tx_paymaster: SeededHashMap<H256, FramePaymasterReservation>,
+    /// Pending frame txs whose prefix recovers an address outside a pay frame,
+    /// per `(address, over_sig_hash)` share (EIP-8151). Updated with
+    /// `frame_tx_paymaster`.
+    signer_pending_txs: SeededHashMap<(Address, bool), usize>,
+    /// Paymasters whose pay frames recover an address, per `(address,
+    /// over_sig_hash)` share, each with how many of its pending txs do
+    /// (EIP-8151). The share counts paymasters, not transactions.
+    signer_pending_paymasters: SeededHashMap<(Address, bool), SeededHashMap<Address, usize>>,
 }
 
 /// Charges `peer` one announced hash against `MAX_ANNOUNCED_HASHES_PER_PEER`.
@@ -374,6 +415,95 @@ impl MempoolInner {
         }
     }
 
+    /// Rejects `dependencies` when one would take an address past its share,
+    /// not counting what the replaced transaction's `released` dependencies free.
+    fn check_signer_dependencies(
+        &self,
+        dependencies: &[SignerDependency],
+        released: &[SignerDependency],
+    ) -> Result<(), MempoolError> {
+        for dependency in dependencies {
+            let share = dependency.share();
+            let pending = match dependency.paymaster {
+                None => self
+                    .signer_pending_txs
+                    .get(&share)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_sub(usize::from(released.contains(dependency))),
+                Some(paymaster) => {
+                    let Some(paymasters) = self.signer_pending_paymasters.get(&share) else {
+                        continue;
+                    };
+                    // A paymaster already counted for the address takes no new share.
+                    if paymasters.contains_key(&paymaster) {
+                        continue;
+                    }
+                    let freed = released
+                        .iter()
+                        .filter(|old| old.share() == share)
+                        .filter_map(|old| old.paymaster)
+                        .filter(|old| paymasters.get(old) == Some(&1))
+                        .count();
+                    paymasters.len().saturating_sub(freed)
+                }
+            };
+            if pending >= dependency.limit() {
+                return Err(MempoolError::FrameTxSignerDependencyLimit);
+            }
+        }
+        Ok(())
+    }
+
+    fn add_signer_dependencies(&mut self, dependencies: &[SignerDependency]) {
+        for dependency in dependencies {
+            let count = match dependency.paymaster {
+                None => self
+                    .signer_pending_txs
+                    .entry(dependency.share())
+                    .or_insert(0),
+                Some(paymaster) => self
+                    .signer_pending_paymasters
+                    .entry(dependency.share())
+                    .or_default()
+                    .entry(paymaster)
+                    .or_insert(0),
+            };
+            *count = count.saturating_add(1);
+        }
+    }
+
+    fn remove_signer_dependencies(&mut self, dependencies: &[SignerDependency]) {
+        for dependency in dependencies {
+            let share = dependency.share();
+            match dependency.paymaster {
+                None => {
+                    if let Entry::Occupied(mut entry) = self.signer_pending_txs.entry(share) {
+                        *entry.get_mut() = entry.get().saturating_sub(1);
+                        if *entry.get() == 0 {
+                            entry.remove();
+                        }
+                    }
+                }
+                Some(paymaster) => {
+                    if let Entry::Occupied(mut paymasters) =
+                        self.signer_pending_paymasters.entry(share)
+                    {
+                        if let Entry::Occupied(mut entry) = paymasters.get_mut().entry(paymaster) {
+                            *entry.get_mut() = entry.get().saturating_sub(1);
+                            if *entry.get() == 0 {
+                                entry.remove();
+                            }
+                        }
+                        if paymasters.get().is_empty() {
+                            paymasters.remove();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Drops every alternate announcer recorded for `hash`, releasing what each
     /// was charged against its announcement budget.
     fn remove_alternates(&mut self, hash: &H256) {
@@ -389,7 +519,9 @@ impl MempoolInner {
         let Some(tx) = self.transaction_pool.remove(hash) else {
             return Ok(());
         };
-        if matches!(tx.tx_type(), TxType::EIP4844) {
+        // "Blob" means carrying a sidecar: an EIP-4844 tx or an EIP-8141 frame tx
+        // with blobs, whose bundle is stored the same way.
+        if tx.transaction().is_blob_carrying() {
             self.remove_blob_bundle(hash);
             // EIP-8070: prune cell data and provider tracking for this tx.
             self.cells.remove(hash);
@@ -420,6 +552,7 @@ impl MempoolInner {
             // Decrement the paymaster reservation maps using the recorded
             // reservation for this tx (if any).
             if let Some(reservation) = self.frame_tx_paymaster.remove(hash) {
+                self.remove_signer_dependencies(&reservation.signer_dependencies);
                 let paymaster = reservation.paymaster;
                 if let Entry::Occupied(mut entry) = self.reserved_pending_cost.entry(paymaster) {
                     let remaining = entry.get().saturating_sub(reservation.reserved_cost);
@@ -675,17 +808,55 @@ impl MempoolInner {
     /// by regular-tx pressure.
     fn remove_oldest_regular_transaction(&mut self) -> Result<(), StoreError> {
         while self.regular_tx_count() >= self.max_mempool_size {
-            if let Some(oldest_hash) = self.txs_order.pop_front() {
-                self.remove_transaction_with_lock(&oldest_hash)?;
-            } else {
+            let Some(oldest_hash) = self.txs_order.pop_front() else {
                 warn!(
                     "Regular mempool is full but there are no transactions to remove, this should not happen and will make the mempool grow indefinitely"
                 );
                 break;
+            };
+            let is_frame_tx = self
+                .transaction_pool
+                .get(&oldest_hash)
+                .is_some_and(|tx| matches!(&**tx, Transaction::FrameTransaction(_)));
+            let victim = if is_frame_tx {
+                self.worst_frame_tx().unwrap_or(oldest_hash)
+            } else {
+                oldest_hash
+            };
+            // The arrival-order entry is spent only when it is the victim; a
+            // reprieved transaction keeps its place at the head of the queue.
+            if victim != oldest_hash {
+                self.txs_order.push_front(oldest_hash);
             }
+            self.remove_transaction_with_lock(&victim)?;
         }
 
         Ok(())
+    }
+
+    /// The frame transaction the EIP-8141 eviction order sacrifices first:
+    /// nearest expiry deadline, then lowest priority fee. Transactions with no
+    /// deadline sort last.
+    ///
+    /// The order's first tier, transactions already invalid against the current
+    /// head, is served by the revalidation after each block, which has the
+    /// head-state view this path lacks.
+    ///
+    /// Scans the pool, so it runs only when arrival order already picked a frame
+    /// transaction for eviction.
+    fn worst_frame_tx(&self) -> Option<H256> {
+        self.transaction_pool
+            .iter()
+            .filter_map(|(hash, tx)| match &**tx {
+                Transaction::FrameTransaction(frame_tx) => Some((
+                    *hash,
+                    frame_tx.expiry_deadline().unwrap_or(u64::MAX),
+                    tx.max_priority_fee().unwrap_or_default(),
+                )),
+                _ => None,
+            })
+            .min_by_key(|&(_, deadline, priority_fee)| (deadline, priority_fee))
+            .map(|(hash, _, _)| hash)
     }
 
     /// Evict blob transactions until the blob sub-pool is back under its cap.
@@ -1074,7 +1245,7 @@ impl Mempool {
     ) -> Result<(), MempoolError> {
         let mut inner = self.write()?;
         let is_frame = matches!(transaction.tx_type(), TxType::Frame);
-        let is_blob = matches!(transaction.tx_type(), TxType::EIP4844);
+        let is_blob = transaction.transaction().is_blob_carrying();
 
         // Re-check for an existing identical hash under the write lock before
         // admission/replacement. Two concurrent submissions can both pass the
@@ -1188,6 +1359,11 @@ impl Mempool {
                         return Err(MempoolError::FrameTxNonCanonicalPaymasterLimit);
                     }
                 }
+                let released = existing_frame_hash
+                    .as_ref()
+                    .and_then(|old_hash| inner.frame_tx_paymaster.get(old_hash))
+                    .map_or(&[][..], |old| old.signer_dependencies.as_slice());
+                inner.check_signer_dependencies(&reservation.signer_dependencies, released)?;
                 let mut reserved = inner
                     .reserved_pending_cost
                     .get(&reservation.paymaster)
@@ -1301,6 +1477,7 @@ impl Mempool {
                         .or_insert(0);
                     *count = count.saturating_add(1);
                 }
+                inner.add_signer_dependencies(&reservation.signer_dependencies);
                 inner.frame_tx_paymaster.insert(hash, reservation);
             }
         }
@@ -1378,6 +1555,93 @@ impl Mempool {
             }
         }
         Ok(())
+    }
+
+    /// Removes every pooled transaction of `senders` other than a frame
+    /// transaction, all under a single write lock. EIP-7851: the ECDSA key of an
+    /// ECDSA-disabled account authorizes no transaction, while its frame
+    /// transactions authenticate through the account's code.
+    pub fn remove_ecdsa_signed_txs_of(&self, senders: &[Address]) -> Result<(), StoreError> {
+        let mut inner = self.write()?;
+        for &sender in senders {
+            let ecdsa_signed: Vec<H256> = inner
+                .txs_by_sender_nonce
+                .range((sender, 0)..=(sender, u64::MAX))
+                .map(|(_, hash)| *hash)
+                .filter(|hash| {
+                    inner.transaction_pool.get(hash).is_some_and(|tx| {
+                        !matches!(tx.transaction(), Transaction::FrameTransaction(_))
+                    })
+                })
+                .collect();
+            for hash in ecdsa_signed {
+                inner.remove_transaction_with_lock(&hash)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves a pending frame transaction's signer dependencies (EIP-8151) to
+    /// `dependencies` after post-block revalidation, under one write lock.
+    /// Returns `false` when the transaction must be evicted instead, because the
+    /// new dependencies would take an address past its share; its old
+    /// dependencies then stay counted until the removal releases them. A
+    /// transaction no longer pooled, or whose dependencies did not change, is
+    /// left as it is.
+    pub fn update_frame_tx_signer_dependencies(
+        &self,
+        hash: &H256,
+        dependencies: Vec<SignerDependency>,
+    ) -> Result<bool, StoreError> {
+        let mut inner = self.write()?;
+        let Some(reservation) = inner.frame_tx_paymaster.get(hash) else {
+            return Ok(true);
+        };
+        if reservation.signer_dependencies == dependencies {
+            return Ok(true);
+        }
+        let old = reservation.signer_dependencies.clone();
+        if inner
+            .check_signer_dependencies(&dependencies, &old)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        inner.remove_signer_dependencies(&old);
+        inner.add_signer_dependencies(&dependencies);
+        if let Some(reservation) = inner.frame_tx_paymaster.get_mut(hash) {
+            reservation.signer_dependencies = dependencies;
+        }
+        Ok(true)
+    }
+
+    /// The signer dependencies (EIP-8151) recorded for the pending frame
+    /// transaction `hash`, if it is pooled with a reservation.
+    pub fn frame_tx_signer_dependencies(
+        &self,
+        hash: &H256,
+    ) -> Result<Option<Vec<SignerDependency>>, StoreError> {
+        Ok(self
+            .read()?
+            .frame_tx_paymaster
+            .get(hash)
+            .map(|reservation| reservation.signer_dependencies.clone()))
+    }
+
+    /// How many pending frame transactions depend on `signer` through
+    /// recoveries outside a pay frame, in the share of `over_sig_hash`
+    /// (EIP-8151).
+    pub fn signer_pending_txs(
+        &self,
+        signer: Address,
+        over_sig_hash: bool,
+    ) -> Result<usize, StoreError> {
+        Ok(self
+            .read()?
+            .signer_pending_txs
+            .get(&(signer, over_sig_hash))
+            .copied()
+            .unwrap_or(0))
     }
 
     /// Add a blobs bundle to the pool by its blob transaction hash
@@ -1691,8 +1955,8 @@ impl Mempool {
         filter: &PendingTxFilter,
     ) -> Result<SeededHashMap<Address, Vec<MempoolTransaction>>, StoreError> {
         let filter_tx = |tx: &Transaction| -> bool {
-            // Filter by tx type
-            let is_blob_tx = matches!(tx, Transaction::EIP4844Transaction(_));
+            // Filter by blob-carrying: an EIP-4844 tx or a frame tx with blobs
+            let is_blob_tx = tx.is_blob_carrying();
             if filter.only_plain_txs && is_blob_tx || filter.only_blob_txs && !is_blob_tx {
                 return false;
             }
@@ -1713,13 +1977,23 @@ impl Mempool {
             }
 
             // Filter by blob gas fee
-            if is_blob_tx
-                && let Some(blob_fee) = filter.blob_fee
-                && tx
-                    .max_fee_per_blob_gas()
-                    .is_none_or(|fee| fee < blob_fee.into())
-            {
-                return false;
+            if is_blob_tx && let Some(blob_fee) = filter.blob_fee {
+                let covers_blob_fee = match tx {
+                    // EIP-8141: one `max_fee` budget pays for the blob gas too, so it
+                    // must cover the worst case at both base fees.
+                    Transaction::FrameTransaction(frame_tx) => frame_tx
+                        .fee_budget(
+                            U256::from(filter.base_fee.unwrap_or_default()),
+                            U256::from(blob_fee),
+                        )
+                        .is_some(),
+                    _ => tx
+                        .max_fee_per_blob_gas()
+                        .is_some_and(|fee| fee >= blob_fee.into()),
+                };
+                if !covers_blob_fee {
+                    return false;
+                }
             }
             true
         };
@@ -2767,7 +3041,8 @@ fn validate_replacement(
 
     let bumped_fee_cap = is_bumped_u256(old_tx.gas_fee_cap(), new_tx.gas_fee_cap(), bump);
     let bumped_tip = is_bumped_u256(old_tx.gas_tip_cap(), new_tx.gas_tip_cap(), bump);
-    let bumped_blob = if new_is_blob {
+    // Frame transactions share their max_fee budget across execution and blobs.
+    let bumped_blob = if new_is_blob && !matches!(new_tx, Transaction::FrameTransaction(_)) {
         is_bumped_u256(
             old_tx.max_fee_per_blob_gas().unwrap_or_default(),
             new_tx.max_fee_per_blob_gas().unwrap_or_default(),

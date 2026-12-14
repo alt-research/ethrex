@@ -151,6 +151,19 @@ impl NewPooledTransactionHashes72 {
                         info.sidecar_fields_rlp_len,
                     )
                 }
+                // EIP-8141 uses the same wrapped sidecar fields as EIP-4844,
+                // but a frame is delivered whole and does not contribute to the eth/72 cell mask.
+                Transaction::FrameTransaction(frame) if view.tx.is_blob_carrying() => {
+                    let Some(info) = blockchain.mempool.blob_announcement_info(view.hash)? else {
+                        continue;
+                    };
+                    if !info.is_full_bundle {
+                        continue;
+                    }
+                    1 + ethrex_rlp::encode::list_length(
+                        ethrex_rlp::encode::RLPEncode::length(frame) + info.sidecar_fields_rlp_len,
+                    )
+                }
                 _ => view
                     .ordinary_canonical_len
                     .unwrap_or_else(|| view.tx.encode_canonical_len()),
@@ -425,46 +438,49 @@ impl PooledTransactions72 {
     ) -> Result<Vec<H256>, MempoolError> {
         let mut overloaded = Vec::new();
         for tx in self.pooled_transactions {
-            if let P2PTransaction::EIP4844TransactionWithBlobs(itx) = tx {
-                if is_l2_mode {
-                    debug!(
-                        peer=%node,
-                        "Rejecting blob transaction in L2 mode",
-                    );
-                    continue;
-                }
-                let tx_hash = ethrex_common::types::Transaction::EIP4844Transaction(itx.tx.clone())
-                    .hash(&ethrex_crypto::NativeCrypto);
-                // Blobs are elided in eth/72; store commitments+proofs.
-                // Full KZG validation deferred until blobs are fetched via GetCells.
-                if let Err(e) = blockchain
-                    .add_blob_transaction_to_pool(itx.tx, itx.blobs_bundle)
-                    .await
-                {
-                    if matches!(e, MempoolError::BlobsBundleError(_)) {
-                        return Err(e);
+            let (tx, blobs_bundle) = tx
+                .into_transaction_and_blobs()
+                .map_err(|error| MempoolError::StoreError(StoreError::Custom(error)))?;
+            // An EIP-4844 tx (blobs elided in eth/72, so commitments and proofs are
+            // stored and full KZG validation waits for the cells fetched via
+            // GetCells) or an EIP-8141 frame tx with blobs, which arrives whole.
+            match blobs_bundle {
+                Some(blobs_bundle) => {
+                    if is_l2_mode {
+                        debug!(
+                            peer=%node,
+                            "Rejecting blob transaction in L2 mode",
+                        );
+                        continue;
                     }
-                    if matches!(e, MempoolError::KzgVerificationOverloaded) {
-                        overloaded.push(tx_hash);
+                    let tx_hash = tx.hash(&ethrex_crypto::NativeCrypto);
+                    if let Err(e) = blockchain
+                        .add_blob_transaction_to_pool(tx, blobs_bundle)
+                        .await
+                    {
+                        if matches!(e, MempoolError::BlobsBundleError(_)) {
+                            return Err(e);
+                        }
+                        if matches!(e, MempoolError::KzgVerificationOverloaded) {
+                            overloaded.push(tx_hash);
+                        }
+                        debug!(
+                            peer=%node,
+                            error=%e,
+                            "Error adding blob transaction",
+                        );
+                        continue;
                     }
-                    debug!(
-                        peer=%node,
-                        error=%e,
-                        "Error adding blob transaction",
-                    );
-                    continue;
                 }
-            } else {
-                let regular_tx = tx
-                    .try_into()
-                    .map_err(|error| MempoolError::StoreError(StoreError::Custom(error)))?;
-                if let Err(e) = blockchain.add_transaction_to_pool(regular_tx).await {
-                    debug!(
-                        peer=%node,
-                        error=%e,
-                        "Error adding transaction",
-                    );
-                    continue;
+                None => {
+                    if let Err(e) = blockchain.add_transaction_to_pool(tx).await {
+                        debug!(
+                            peer=%node,
+                            error=%e,
+                            "Error adding transaction",
+                        );
+                        continue;
+                    }
                 }
             }
         }

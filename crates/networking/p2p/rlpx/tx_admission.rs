@@ -66,11 +66,7 @@ fn frame_tx_extra_bytes(frame_tx: &FrameTransaction) -> usize {
         .fold(0usize, |acc, f| {
             acc.saturating_add(64usize.saturating_add(f.data.len()))
         })
-        .saturating_add(frame_tx.signatures.iter().fold(0usize, |acc, sig| {
-            acc.saturating_add(96)
-                .saturating_add(sig.msg.len())
-                .saturating_add(sig.signature.len())
-        }))
+        .saturating_add(frame_tx.nonce_keys.len().saturating_mul(32))
 }
 
 /// Fast, non-allocating estimate of a transaction's wire/memory footprint for admission
@@ -121,6 +117,9 @@ pub fn estimated_p2p_tx_bytes(tx: &P2PTransaction) -> usize {
         P2PTransaction::FrameTransaction(t) => BASE_TX_OVERHEAD
             .saturating_add(t.blob_versioned_hashes.len().saturating_mul(32))
             .saturating_add(frame_tx_extra_bytes(t)),
+        P2PTransaction::FrameTransactionWithBlobs(w) => BASE_TX_OVERHEAD
+            .saturating_add(w.tx.blob_versioned_hashes.len().saturating_mul(32))
+            .saturating_add(frame_tx_extra_bytes(&w.tx)),
         P2PTransaction::EIP4844TransactionWithBlobs(w) => BASE_TX_OVERHEAD
             .saturating_add(w.tx.data.len())
             .saturating_add(access_list_bytes(&w.tx.access_list))
@@ -688,23 +687,30 @@ mod tests {
     }
 
     #[test]
-    fn frame_signature_payloads_are_included_in_estimated_tx_bytes() {
-        use ethrex_common::types::{FrameSignature, FrameTransaction};
+    fn proof_frames_are_charged_with_or_without_a_sidecar() {
+        use ethrex_common::types::{Frame, FrameTransaction};
 
-        let tx = Transaction::FrameTransaction(FrameTransaction {
-            signatures: vec![FrameSignature {
-                scheme: 0,
-                signer: None,
-                msg: bytes::Bytes::from(vec![0xaa; 64 * 1024]),
-                signature: bytes::Bytes::from(vec![0xbb; 128 * 1024]),
+        let frame = FrameTransaction {
+            frames: vec![Frame {
+                mode: 3,
+                data: bytes::Bytes::from(vec![0xaa; 64 * 1024]),
+                ..Default::default()
             }],
             ..Default::default()
-        });
+        };
+        let tx = Transaction::FrameTransaction(frame.clone());
         let est = estimated_tx_bytes(&tx);
-        assert!(
-            est >= 192 * 1024,
-            "FrameSignature msg + signature bytes must be accounted for (got {est})"
+        assert!(est >= 64 * 1024);
+        assert_eq!(
+            estimated_p2p_tx_bytes(&P2PTransaction::FrameTransaction(frame.clone())),
+            est
         );
+        let with_hash = Transaction::FrameTransaction(FrameTransaction {
+            blob_versioned_hashes: vec![H256::zero()],
+            ..frame
+        });
+        let wrapped = P2PTransaction::with_blobs_bundle(with_hash, Default::default()).unwrap();
+        assert_eq!(estimated_p2p_tx_bytes(&wrapped), est + 32);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

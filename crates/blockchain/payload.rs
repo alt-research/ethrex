@@ -3036,8 +3036,21 @@ impl Blockchain {
             if should_stop() {
                 return Ok(FillTransactionsOutcome::Cancelled);
             }
-            // Check if we have enough gas to run more transactions
-            if context.remaining_gas < lowest_transaction_gas {
+            // Check if we have enough gas to run more transactions. On Amsterdam this is the
+            // regular (execution) gas left: `remaining_gas` is the room in the fuller
+            // dimension (EIP-8037), and a nearly full state dimension still leaves room for
+            // transactions that spend little or no state gas. Each transaction's state gas
+            // is checked when it is picked below.
+            let remaining_execution_gas = if context.is_amsterdam {
+                context
+                    .payload
+                    .header
+                    .gas_limit
+                    .saturating_sub(context.block_regular_gas_used)
+            } else {
+                context.remaining_gas
+            };
+            if remaining_execution_gas < lowest_transaction_gas {
                 debug!("No more gas to run transactions");
                 break;
             };
@@ -3069,14 +3082,34 @@ impl Blockchain {
             };
 
             // Check if we have enough gas to run the transaction.
-            // EIP-7825/EIP-8037: for Amsterdam, cap at TX_MAX_GAS_LIMIT since
-            // remaining_gas tracks regular gas only.
-            let tx_gas_reservation = if context.is_amsterdam {
-                head_tx.tx.gas_limit().min(TX_MAX_GAS_LIMIT_AMSTERDAM)
-            } else {
-                head_tx.tx.gas_limit()
+            let fits_remaining_gas = match &*head_tx.tx {
+                // EIP-8141: a frame transaction reserves its execution and state
+                // budgets each against its own dimension. `remaining_gas` is the
+                // room left in the fuller dimension and `max_gas` sums both
+                // budgets, so comparing the two skips frame transactions that fit.
+                // Run the inclusion check instead: a frame transaction that fails
+                // it is skipped here, not evicted as a failure to apply it below
+                // would be.
+                Transaction::FrameTransaction(_) if context.is_amsterdam => check_2d_gas_allowance(
+                    &head_tx.tx,
+                    context.block_regular_gas_used,
+                    context.block_state_gas_used,
+                    context.payload.header.gas_limit,
+                )
+                .is_ok(),
+                // Any other transaction reserves its gas limit against the room in the
+                // fuller dimension, capped on Amsterdam at TX_MAX_GAS_LIMIT (EIP-7825):
+                // gas above the cap only funds state gas (EIP-8037).
+                tx => {
+                    let tx_gas_reservation = if context.is_amsterdam {
+                        tx.gas_limit().min(TX_MAX_GAS_LIMIT_AMSTERDAM)
+                    } else {
+                        tx.gas_limit()
+                    };
+                    context.remaining_gas >= tx_gas_reservation
+                }
             };
-            if context.remaining_gas < tx_gas_reservation {
+            if !fits_remaining_gas {
                 debug!(
                     "Skipping transaction: {}, no gas left",
                     head_tx.tx.hash(&NativeCrypto)
@@ -3346,6 +3379,13 @@ impl Blockchain {
     ) -> Result<Receipt, ChainError> {
         match **head {
             Transaction::EIP4844Transaction(_) => {
+                self.apply_blob_transaction(head, context, evict_from_mempool)
+            }
+            // EIP-8141: a frame tx with blobs counts toward the block's blob gas and
+            // carries its bundle into the payload, as an EIP-4844 tx does.
+            Transaction::FrameTransaction(ref frame_tx)
+                if !frame_tx.blob_versioned_hashes.is_empty() =>
+            {
                 self.apply_blob_transaction(head, context, evict_from_mempool)
             }
             _ => apply_plain_transaction(head, context),
@@ -3976,6 +4016,22 @@ mod burned_fees_payload_tests {
     use ethrex_vm::compute_burned_fees;
     use std::path::Path;
 
+    /// LStar comes after Hegota, whose blocks call the EIP-8483 registration
+    /// predeploys: give them code, which the execution-api genesis lacks.
+    pub(super) fn allocate_hegota_request_predeploys(genesis: &mut Genesis) {
+        for predeploy in ethrex_vm::system_contracts::HEGOTA_REQUEST_PREDEPLOYS {
+            genesis.alloc.insert(
+                predeploy.address,
+                ethrex_common::types::GenesisAccount {
+                    code: Bytes::from_static(&[0x00]),
+                    storage: Default::default(),
+                    balance: Default::default(),
+                    nonce: 1,
+                },
+            );
+        }
+    }
+
     /// Load the execution-api genesis (has all Prague system contracts deployed) and
     /// override the chain config to add Amsterdam / LStar activation timestamps.
     fn load_genesis_with_forks(amsterdam: bool, lstar: bool) -> Genesis {
@@ -3990,6 +4046,9 @@ mod burned_fees_payload_tests {
         // Amsterdam/LStar require slot_number in the genesis header; set it here.
         if amsterdam || lstar {
             genesis.slot_number = Some(0);
+        }
+        if lstar {
+            allocate_hegota_request_predeploys(&mut genesis);
         }
         genesis
     }
@@ -4337,6 +4396,9 @@ mod payload_lifecycle_tests {
         genesis.config.lstar_time = lstar.then_some(0);
         if amsterdam || lstar {
             genesis.slot_number = Some(0);
+        }
+        if lstar {
+            super::burned_fees_payload_tests::allocate_hegota_request_predeploys(&mut genesis);
         }
         genesis
     }

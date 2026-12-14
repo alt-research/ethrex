@@ -147,11 +147,9 @@ pub enum MempoolError {
     FrameTxExpired,
     #[error("Invalid frame transaction: {0}")]
     InvalidFrameTransaction(String),
-    #[error("Invalid frame transaction signature")]
-    InvalidFrameSignature,
-    #[error("Frame transaction blobs are not yet supported")]
-    FrameTxBlobsUnsupported,
-    #[error("Frame transaction signature verification cost exceeds MAX_VERIFY_GAS")]
+    #[error("Invalid frame transaction: the claim of a proof frame does not hold")]
+    InvalidFrameProof,
+    #[error("Frame transaction proof frames exceed MAX_VERIFY_GAS")]
     FrameTxVerifyGasExceeded,
     #[error("Frame transaction validation prefix does not match any recognized shape")]
     FrameTxUnrecognizedPrefix,
@@ -169,6 +167,10 @@ pub enum MempoolError {
         "Non-canonical paymaster already sponsors the maximum number of pending frame transactions"
     )]
     FrameTxNonCanonicalPaymasterLimit,
+    #[error(
+        "An address the validation prefix recovers with ecrecover already backs the maximum number of pending frame transactions"
+    )]
+    FrameTxSignerDependencyLimit,
     #[error("EIP-7702 transaction has an empty authorization list")]
     EmptyAuthorizationList,
     #[error("EIP-7702 (type-4) transaction is not valid before Prague")]

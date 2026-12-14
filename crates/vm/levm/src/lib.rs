@@ -111,6 +111,7 @@ pub mod opcode_tracer;
 pub mod opcodes;
 pub mod orbit;
 pub mod precompiles;
+pub mod protocol_verifiers;
 pub mod tracing;
 pub mod utils;
 pub mod validation_observer;

@@ -225,6 +225,19 @@ impl NewPooledTransactionHashes {
                         info.sidecar_fields_rlp_len,
                     )
                 }
+                // EIP-8141 uses the same wrapped sidecar fields as EIP-4844,
+                // but a frame is delivered whole and does not contribute to the eth/72 cell mask.
+                Transaction::FrameTransaction(frame) if view.tx.is_blob_carrying() => {
+                    let Some(info) = blockchain.mempool.blob_announcement_info(view.hash)? else {
+                        continue;
+                    };
+                    if !info.is_full_bundle {
+                        continue;
+                    }
+                    1 + ethrex_rlp::encode::list_length(
+                        ethrex_rlp::encode::RLPEncode::length(frame) + info.sidecar_fields_rlp_len,
+                    )
+                }
                 _ => view
                     .ordinary_canonical_len
                     .unwrap_or_else(|| view.tx.encode_canonical_len()),
@@ -495,8 +508,8 @@ impl PooledTransactions {
             if delivered.contains_key(&tx_hash) {
                 return Err(MempoolError::DuplicatePooledTx);
             }
-            if let P2PTransaction::EIP4844TransactionWithBlobs(itx) = tx {
-                itx.blobs_bundle.validate_cheap(&itx.tx, fork)?;
+            if let Some((blob_versioned_hashes, blobs_bundle)) = tx.blob_parts() {
+                blobs_bundle.validate_cheap_for_hashes(blob_versioned_hashes, fork)?;
             }
             let Some(pos) = requested
                 .transaction_hashes
@@ -539,44 +552,47 @@ impl PooledTransactions {
     ) -> Result<Vec<H256>, MempoolError> {
         let mut overloaded = Vec::new();
         for tx in self.pooled_transactions {
-            if let P2PTransaction::EIP4844TransactionWithBlobs(itx) = tx {
-                if is_l2_mode {
-                    debug!(
-                        peer=%node,
-                        "Rejecting blob transaction in L2 mode - blob transactions are not supported in L2",
-                    );
-                    continue;
-                }
-                let tx_hash = ethrex_common::types::Transaction::EIP4844Transaction(itx.tx.clone())
-                    .hash(&ethrex_crypto::NativeCrypto);
-                if let Err(e) = blockchain
-                    .add_blob_transaction_to_pool(itx.tx, itx.blobs_bundle)
-                    .await
-                {
-                    if matches!(e, MempoolError::BlobsBundleError(_)) {
-                        return Err(e);
+            let (tx, blobs_bundle) = tx
+                .into_transaction_and_blobs()
+                .map_err(|error| MempoolError::StoreError(StoreError::Custom(error)))?;
+            // An EIP-4844 tx or an EIP-8141 frame tx with blobs, with its sidecar.
+            match blobs_bundle {
+                Some(blobs_bundle) => {
+                    if is_l2_mode {
+                        debug!(
+                            peer=%node,
+                            "Rejecting blob transaction in L2 mode - blob transactions are not supported in L2",
+                        );
+                        continue;
                     }
-                    if matches!(e, MempoolError::KzgVerificationOverloaded) {
-                        overloaded.push(tx_hash);
+                    let tx_hash = tx.hash(&ethrex_crypto::NativeCrypto);
+                    if let Err(e) = blockchain
+                        .add_blob_transaction_to_pool(tx, blobs_bundle)
+                        .await
+                    {
+                        if matches!(e, MempoolError::BlobsBundleError(_)) {
+                            return Err(e);
+                        }
+                        if matches!(e, MempoolError::KzgVerificationOverloaded) {
+                            overloaded.push(tx_hash);
+                        }
+                        debug!(
+                            peer=%node,
+                            error=%e,
+                            "Error adding transaction"
+                        );
+                        continue;
                     }
-                    debug!(
-                        peer=%node,
-                        error=%e,
-                        "Error adding transaction"
-                    );
-                    continue;
                 }
-            } else {
-                let regular_tx = tx
-                    .try_into()
-                    .map_err(|error| MempoolError::StoreError(StoreError::Custom(error)))?;
-                if let Err(e) = blockchain.add_transaction_to_pool(regular_tx).await {
-                    debug!(
-                        peer=%node,
-                        error=%e,
-                        "Error adding transaction"
-                    );
-                    continue;
+                None => {
+                    if let Err(e) = blockchain.add_transaction_to_pool(tx).await {
+                        debug!(
+                            peer=%node,
+                            error=%e,
+                            "Error adding transaction"
+                        );
+                        continue;
+                    }
                 }
             }
         }
@@ -655,7 +671,7 @@ pub(crate) async fn handle_pooled_transactions_bounded(
     let mut remaining_regular_count = 0usize;
     let mut total_regular_bytes = 0usize;
     for p2p_tx in &pooled_transactions {
-        if !matches!(p2p_tx, P2PTransaction::EIP4844TransactionWithBlobs(_)) {
+        if p2p_tx.blob_parts().is_none() {
             remaining_regular_count += 1;
             total_regular_bytes =
                 total_regular_bytes.saturating_add(estimated_p2p_tx_bytes(p2p_tx));
@@ -684,14 +700,11 @@ pub(crate) async fn handle_pooled_transactions_bounded(
                     outcome.overloaded.extend(
                         pooled_transactions
                             .iter()
-                            .filter(|tx| {
-                                !matches!(tx, P2PTransaction::EIP4844TransactionWithBlobs(_))
-                            })
+                            .filter(|tx| tx.blob_parts().is_none())
                             .map(|tx| tx.compute_hash()),
                     );
                 }
-                pooled_transactions
-                    .retain(|tx| matches!(tx, P2PTransaction::EIP4844TransactionWithBlobs(_)));
+                pooled_transactions.retain(|tx| tx.blob_parts().is_some());
                 remaining_regular_count = 0;
                 None
             }
@@ -728,11 +741,14 @@ pub(crate) async fn handle_pooled_transactions_bounded(
             return Ok(outcome);
         }
 
-        if matches!(
-            iter.peek(),
-            Some(P2PTransaction::EIP4844TransactionWithBlobs(_))
-        ) {
-            let Some(P2PTransaction::EIP4844TransactionWithBlobs(itx)) = iter.next() else {
+        if iter.peek().is_some_and(|tx| tx.blob_parts().is_some()) {
+            let Some(wrapped) = iter.next() else {
+                continue;
+            };
+            let (tx, Some(blobs_bundle)) = wrapped
+                .into_transaction_and_blobs()
+                .map_err(|error| MempoolError::StoreError(StoreError::Custom(error)))?
+            else {
                 continue;
             };
             if is_l2_mode {
@@ -742,10 +758,9 @@ pub(crate) async fn handle_pooled_transactions_bounded(
                 );
                 continue;
             }
-            let tx_hash = is_requested
-                .then(|| Transaction::EIP4844Transaction(itx.tx.clone()).hash(&NativeCrypto));
+            let tx_hash = is_requested.then(|| tx.hash(&NativeCrypto));
             if let Err(e) = blockchain
-                .add_blob_transaction_to_pool(itx.tx, itx.blobs_bundle)
+                .add_blob_transaction_to_pool(tx, blobs_bundle)
                 .await
             {
                 if matches!(e, MempoolError::BlobsBundleError(_)) {
@@ -771,7 +786,7 @@ pub(crate) async fn handle_pooled_transactions_bounded(
         let mut regular_run: Vec<Transaction> = Vec::new();
         let mut deferred_convert_err: Option<String> = None;
         while let Some(next_tx) = iter.peek() {
-            if matches!(next_tx, P2PTransaction::EIP4844TransactionWithBlobs(_)) {
+            if next_tx.blob_parts().is_some() {
                 break;
             }
             let Some(tx) = iter.next() else {

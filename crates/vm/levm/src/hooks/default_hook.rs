@@ -317,7 +317,9 @@ impl Hook for DefaultHook {
                         None
                     } else {
                         let code = vm.db.get_code(recipient_code_hash)?.code_bytes();
-                        if code_has_delegation(&code)? {
+                        if crate::utils::follows_delegation(&to, vm.env.config.fork)
+                            && code_has_delegation(&code, vm.env.config.fork)?
+                        {
                             Some(get_authorized_address_from_code(&code)?)
                         } else {
                             None
@@ -996,7 +998,9 @@ pub fn validate_type_4_tx(vm: &mut VM<'_>) -> Result<(), VMError> {
 }
 
 pub fn validate_sender(sender_address: Address, code: &[u8]) -> Result<(), VMError> {
-    if !code.is_empty() && !code_has_delegation(code)? {
+    // EIP-3607, where only an EIP-7702 designation keeps an account an EOA: the
+    // ECDSA key of an EIP-7851 ECDSA-disabled account signs no transaction.
+    if !code.is_empty() && !ethrex_common::types::is_eip7702_delegation(code) {
         return Err(TxValidationError::SenderNotEOA(sender_address).into());
     }
     Ok(())

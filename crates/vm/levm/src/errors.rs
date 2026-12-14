@@ -100,6 +100,13 @@ pub enum ExceptionalHalt {
     OutOfBounds,
     #[error("Out Of Gas")]
     OutOfGas,
+    /// EIP-7851: `SETSELFDELEGATE` in an account whose code is not a delegation indicator.
+    #[error("Self Delegate Without Delegation")]
+    SelfDelegateWithoutDelegation,
+    /// EIP-7851: `SETSELFDELEGATE` naming the zero address as the delegate, which
+    /// would otherwise clear the delegation and restore the ECDSA key.
+    #[error("Self Delegate To Zero Address")]
+    SelfDelegateToZeroAddress,
     #[error("Precompile execution error: {0}")]
     Precompile(#[from] PrecompileError),
 }
@@ -186,6 +193,10 @@ pub enum TxValidationError {
         "Transaction gas limit exceeds maximum. Transaction hash: {tx_hash}, transaction gas limit: {tx_gas_limit}"
     )]
     TxMaxGasLimitExceeded { tx_hash: H256, tx_gas_limit: u64 },
+    #[error("Invalid frame transaction format: {0}")]
+    InvalidFrameTransactionFormat(String),
+    #[error("Invalid frame transaction: the claim of a proof frame does not hold")]
+    InvalidFrameProof,
     #[error("Invalid frame transaction: VERIFY frame did not call APPROVE or payer not approved")]
     InvalidFrameTransaction,
 }
@@ -281,6 +292,12 @@ pub enum TxResult {
     Revert(VMError),
 }
 
+/// One frame's outcome: `(status, gas_used.execution, gas_used.state, logs)`.
+///
+/// EIP-8141 gives a frame receipt two gas dimensions, so the execution and
+/// state figures travel together from the frame loop to the receipt.
+pub type FrameResult = (u8, u64, u64, Vec<Log>);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecutionReport {
     pub result: TxResult,
@@ -303,8 +320,8 @@ pub struct ExecutionReport {
     pub payer_address: Option<Address>,
     /// For frame transactions: per-frame results (status, gas_used, logs).
     /// `status` is a `FRAME_RECEIPT_STATUS_*` code (0 = failure, 1 = success,
-    /// 3 = skipped due to failed atomic batch, per EIP-8141 receipt encoding).
-    pub frame_results: Option<Vec<(u8, u64, Vec<Log>)>>,
+    /// 2 = skipped due to failed atomic batch, per EIP-8141 receipt encoding).
+    pub frame_results: Option<Vec<FrameResult>>,
 }
 
 impl ExecutionReport {

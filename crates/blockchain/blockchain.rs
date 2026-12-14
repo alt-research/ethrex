@@ -74,8 +74,6 @@ use ethrex_common::constants::{
 use crate::vm::{OverlaidVmDatabase, StateOverride, precompile_moves};
 use ethrex_common::seeded_hash::{SeededHashMap, SeededHashSet};
 #[cfg(feature = "c-kzg")]
-use ethrex_common::types::EIP4844Transaction;
-#[cfg(feature = "c-kzg")]
 use ethrex_common::types::MAX_BLOB_TX_SIZE;
 use ethrex_common::types::MAX_TX_SIZE;
 use ethrex_common::types::block_access_list::BlockAccessList;
@@ -84,12 +82,14 @@ use ethrex_common::types::fee_config::FeeConfig;
 use ethrex_common::types::{
     AccountInfo, AccountState, AccountUpdate, BalSynthesisBatch, Block, BlockHash, BlockHeader,
     BlockNumber, Code, CompactAccountUpdateBatch, CompactBalSynthesisItem,
-    FrozenAccountUpdateBatch, Transaction, WrappedEIP4844Transaction, synthesize_bal_updates_flat,
-    validate_block_body,
+    FrozenAccountUpdateBatch, Transaction, synthesize_bal_updates_flat, validate_block_body,
 };
 #[cfg(test)]
 use ethrex_common::types::{BalSynthesisItem, synthesize_bal_updates};
-use ethrex_common::types::{EIP7702_DELEGATED_CODE_LEN, is_eip7702_delegation};
+use ethrex_common::types::{
+    EIP7702_DELEGATED_CODE_LEN, FRAME_TX_MAX_VERIFY_GAS, PrefixShape, ValidationPrefix,
+    is_ecdsa_disabled_delegation, is_eip7702_delegation,
+};
 use ethrex_common::types::{ELASTICITY_MULTIPLIER, P2PTransaction};
 use ethrex_common::types::{Fork, MempoolTransaction};
 use ethrex_common::utils::keccak;
@@ -112,6 +112,7 @@ use ethrex_storage::{
 };
 use ethrex_trie::node::{BranchNode, ExtensionNode, LeafNode};
 use ethrex_trie::{Nibbles, Node, NodeRef, Trie, TrieError, TrieLogger, TrieNode};
+use ethrex_vm::RecoveredSigner;
 #[cfg(feature = "rayon")]
 use ethrex_vm::backends::BLOATED_BATCH_THRESHOLD;
 use ethrex_vm::backends::CachingDatabase;
@@ -128,7 +129,7 @@ use flat_state_cache::{
 };
 use mempool::{
     BalanceCheck, FRAME_CANONICAL_PAYMASTER_CODE_HASH, FramePaymasterReservation, Mempool,
-    SenderAdmission, is_canonical_paymaster,
+    SenderAdmission, SignerDependency, is_canonical_paymaster,
 };
 use payload::PayloadOrTask;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -3208,6 +3209,7 @@ struct ValidatedTxHeadContext {
 }
 
 struct PendingFramePaymasterCheck {
+    signer_dependencies: Vec<SignerDependency>,
     paymaster: Address,
     code_is_canonical: bool,
     max_cost: U256,
@@ -8806,7 +8808,9 @@ impl Blockchain {
         Ok(())
     }
 
-    /// Add a blob transaction and its blobs bundle to the mempool checking that the transaction is valid.
+    /// Add a blob-carrying transaction, an EIP-4844 transaction or an EIP-8141 frame
+    /// transaction with blobs, and its blobs bundle to the mempool checking that the
+    /// transaction is valid.
     ///
     /// This is the P2P entry point: the transaction's hash is queued for
     /// broadcast to peers regardless of `BlockchainOptions::private_mempool`.
@@ -8815,7 +8819,7 @@ impl Blockchain {
     #[cfg(feature = "c-kzg")]
     pub async fn add_blob_transaction_to_pool(
         &self,
-        transaction: EIP4844Transaction,
+        transaction: Transaction,
         blobs_bundle: BlobsBundle,
     ) -> Result<H256, MempoolError> {
         self.add_blob_transaction_to_pool_inner(transaction, blobs_bundle, true)
@@ -8829,7 +8833,7 @@ impl Blockchain {
     #[cfg(feature = "c-kzg")]
     pub async fn add_local_blob_transaction_to_pool(
         &self,
-        transaction: EIP4844Transaction,
+        transaction: Transaction,
         blobs_bundle: BlobsBundle,
     ) -> Result<H256, MempoolError> {
         let broadcast = !self.options.private_mempool;
@@ -8837,16 +8841,17 @@ impl Blockchain {
             .await
     }
 
+    /// Admits a blob-carrying transaction, an EIP-4844 transaction or an EIP-8141
+    /// frame transaction with blobs, together with its blobs bundle.
     #[cfg(feature = "c-kzg")]
     async fn add_blob_transaction_to_pool_inner(
         &self,
-        transaction: EIP4844Transaction,
+        transaction: Transaction,
         blobs_bundle: BlobsBundle,
         broadcast: bool,
     ) -> Result<H256, MempoolError> {
         let fork = self.current_fork()?;
 
-        let transaction = Transaction::EIP4844Transaction(transaction);
         let hash = transaction.hash(&NativeCrypto);
         if self.mempool.contains_tx(hash)? {
             if !broadcast {
@@ -8874,14 +8879,20 @@ impl Blockchain {
         // (which can take 30–130 ms on Fulu/Osaka 128-cell proofs) to `spawn_blocking` under a
         // bounded concurrency semaphore so Tokio workers never stall Auth-RPC or P2P tasks and a
         // burst of blob txs cannot saturate all CPU cores.
-        let blobs_bundle = if let Transaction::EIP4844Transaction(transaction) = &transaction {
+        // A frame tx with blobs always carries them: eth/72 elision is defined for
+        // EIP-4844 txs only, so an elided frame bundle fails the full check below.
+        let blob_versioned_hashes = transaction.blob_versioned_hashes();
+        let blobs_bundle = if transaction.is_blob_carrying() {
             // eth/72 elided bundles carry commitments + cell proofs but no blobs;
             // full KZG verification is deferred until cells are fetched via GetCells.
-            if blobs_bundle.blobs.is_empty() && !blobs_bundle.commitments.is_empty() {
-                blobs_bundle.validate_elided(transaction, fork)?;
+            if matches!(transaction, Transaction::EIP4844Transaction(_))
+                && blobs_bundle.blobs.is_empty()
+                && !blobs_bundle.commitments.is_empty()
+            {
+                blobs_bundle.validate_elided_for_hashes(&blob_versioned_hashes, fork)?;
                 blobs_bundle
             } else {
-                blobs_bundle.validate_cheap(transaction, fork)?;
+                blobs_bundle.validate_cheap_for_hashes(&blob_versioned_hashes, fork)?;
                 kzg_verify_limiter()
                     .run_blocking(move || {
                         blobs_bundle.verify_kzg_proofs()?;
@@ -8997,8 +9008,9 @@ impl Blockchain {
         transaction: &Transaction,
         broadcast: bool,
     ) -> Result<Option<(H256, Address)>, MempoolError> {
-        // Blob transactions should be submitted via add_blob_transaction along with the corresponding blobs bundle
-        if matches!(transaction, Transaction::EIP4844Transaction(_)) {
+        // Blob-carrying transactions, EIP-4844 ones and EIP-8141 frame ones with blobs,
+        // should be submitted via add_blob_transaction along with their blobs bundle.
+        if transaction.is_blob_carrying() {
             return Err(MempoolError::BlobTxNoBlobsBundle);
         }
         // Wire size cap: run before sender recovery so oversized txs don't
@@ -9368,6 +9380,15 @@ impl Blockchain {
         let accounts = self
             .storage
             .get_account_states_batch_by_root(head.state_root, &senders)?;
+        let retired = if self
+            .storage
+            .get_chain_config()
+            .is_hegota_activated(head.timestamp)
+        {
+            self.ecdsa_disabled_senders(&senders, &accounts)?
+        } else {
+            Vec::new()
+        };
         // Only take the pool's write lock for senders that hold stale txs. A
         // missing account has nonce 0, so none of its txs are stale.
         let stale: Vec<(Address, u64)> = lowest_nonces
@@ -9378,7 +9399,7 @@ impl Blockchain {
                 (lowest_nonce < account_nonce).then_some((sender, account_nonce))
             })
             .collect();
-        if stale.is_empty() {
+        if stale.is_empty() && retired.is_empty() {
             return Ok(());
         }
         if let Some(expected_gen) = expected_generation {
@@ -9390,9 +9411,45 @@ impl Blockchain {
             if self.current_fcu_generation() != expected_gen {
                 return Ok(());
             }
-            return self.mempool.remove_txs_below_nonce(&stale);
+            self.mempool.remove_txs_below_nonce(&stale)?;
+            return self.mempool.remove_ecdsa_signed_txs_of(&retired);
         }
-        self.mempool.remove_txs_below_nonce(&stale)
+        self.mempool.remove_txs_below_nonce(&stale)?;
+        self.mempool.remove_ecdsa_signed_txs_of(&retired)
+    }
+
+    /// The `senders` whose code, in `accounts`, is an EIP-7851 ECDSA-disabled
+    /// delegation: the ECDSA transactions they have pooled can no longer be
+    /// included.
+    fn ecdsa_disabled_senders(
+        &self,
+        senders: &[Address],
+        accounts: &[Option<AccountState>],
+    ) -> Result<Vec<Address>, StoreError> {
+        let mut retired = Vec::new();
+        for (sender, account) in senders.iter().zip(accounts) {
+            let Some(account) = account else {
+                continue;
+            };
+            // Code of any other length cannot be a delegation: skip the code read.
+            if account.code_hash == *EMPTY_KECCAK_HASH
+                || self
+                    .storage
+                    .get_code_metadata(account.code_hash)?
+                    .map(|metadata| metadata.length)
+                    != Some(EIP7702_DELEGATED_CODE_LEN as u64)
+            {
+                continue;
+            }
+            if self
+                .storage
+                .get_account_code(account.code_hash)?
+                .is_some_and(|code| is_ecdsa_disabled_delegation(code.code()))
+            {
+                retired.push(*sender);
+            }
+        }
+        Ok(retired)
     }
 
     /// Re-simulate pending frame transactions (EIP-8141) whose validity may have
@@ -9461,6 +9518,31 @@ impl Blockchain {
                 warn!("Failed to build head-state VM for frame-tx revalidation: {err}");
                 None
             }
+        };
+
+        // Like `remove_if_current`: `None` when a newer FCU generation took over,
+        // otherwise whether the transaction stays (see
+        // `Mempool::update_frame_tx_signer_dependencies`).
+        let update_signers_if_current = |hash: &H256,
+                                         dependencies: Vec<SignerDependency>|
+         -> Result<Option<bool>, StoreError> {
+            if let Some(expected_gen) = expected_generation {
+                let _evict = self
+                    .fcu_maintenance
+                    .eviction_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if self.current_fcu_generation() != expected_gen {
+                    return Ok(None);
+                }
+                return self
+                    .mempool
+                    .update_frame_tx_signer_dependencies(hash, dependencies)
+                    .map(Some);
+            }
+            self.mempool
+                .update_frame_tx_signer_dependencies(hash, dependencies)
+                .map(Some)
         };
 
         let remove_if_current = |hash: &H256| -> Result<bool, StoreError> {
@@ -9543,7 +9625,33 @@ impl Blockchain {
                         // non-canonical today (OQ1); the per-paymaster pending
                         // COUNT limit cannot be exceeded by a block, so only
                         // the balance/reserved aggregate needs re-checking.)
+                        // The payer the prefix establishes now is not the one the
+                        // pool reserved against: evict rather than keep a stale
+                        // reservation.
+                        Ok(outcome)
+                            if outcome.passed
+                                && outcome.accessed_paymaster.map(|(payer, _)| payer)
+                                    != Some(paymaster) =>
+                        {
+                            true
+                        }
                         Ok(outcome) if outcome.passed => {
+                            // EIP-8151: the block may have changed which addresses
+                            // the prefix recovers. Move the transaction's signer
+                            // dependencies to the new ones, or evict it when that
+                            // would take an address past its share.
+                            let dependencies =
+                                signer_dependencies(&prefix, paymaster, &outcome.recovered_signers);
+                            match update_signers_if_current(&hash, dependencies)? {
+                                None => return Ok(()),
+                                Some(false) => {
+                                    if !remove_if_current(&hash)? {
+                                        return Ok(());
+                                    }
+                                    continue;
+                                }
+                                Some(true) => {}
+                            }
                             // Best-effort post-block balance read. A read error
                             // is treated as "keep the tx" (consistent with the
                             // transient-failure handling above); never panic,
@@ -9767,56 +9875,38 @@ impl Blockchain {
                 .validate_static_constraints()
                 .map_err(MempoolError::InvalidFrameTransaction)?;
 
-            // Interim policy: no sidecar transport exists for frame-tx blobs
-            // yet, so a blob-carrying frame tx could never be included with data
-            // availability. Reject at admission (local policy). Block IMPORT does
-            // account for frame blobs (verify_blob_gas_usage counts them), but the
-            // BUILD path does not yet add them to header.blob_gas_used — so this
-            // admission gate is also what keeps the builder from ever producing
-            // such a block. If this gate is lifted, the builder must route frame
-            // blobs through blob accounting first (see payload.rs apply_transaction).
-            if !frame_tx.blob_versioned_hashes.is_empty() {
-                return Err(MempoolError::FrameTxBlobsUnsupported);
-            }
-
             // Frame `data` size is bounded by the wire-size cap below
             // (MAX_TX_SIZE over encode_canonical_len), which covers the
             // frames' payloads since they are part of the canonical encoding.
 
-            // EIP-8141 §Mempool (rule #6): signature validation counts against
-            // MAX_VERIFY_GAS. Reject before any per-signature crypto runs when the
-            // signature-verification cost alone exceeds the budget — such a tx can
+            // EIP-8141 §Mempool (rule #6): the proof frames count against
+            // MAX_VERIFY_GAS through their execution limits. Reject before any
+            // proof is verified when they alone exceed the budget — such a tx can
             // never satisfy the validation-prefix gas limit, and this bounds the
-            // crypto work done by validate_frame_signatures below. (The full
+            // crypto work done by validate_protocol_verifier_claims below. (The full
             // validation-prefix simulation runs below over a throwaway head-state
             // VM and is the authoritative gas-budget check.)
-            if frame_tx.signature_verification_cost()
-                > ethrex_common::types::FRAME_TX_MAX_VERIFY_GAS
-            {
+            if frame_tx.proof_frames_gas() > FRAME_TX_MAX_VERIFY_GAS {
                 return Err(MempoolError::FrameTxVerifyGasExceeded);
             }
 
-            // Authenticate the signature list BEFORE admission: without this the
-            // unauthenticated `sender` field lets fabricated senders flood the
-            // pool for free (no balance is charged at admission).
-            let sig_hash = frame_tx.compute_sig_hash();
-            if !ethrex_vm::validate_frame_signatures(
-                &frame_tx.signatures,
-                sig_hash,
-                frame_tx.sender,
-                fork,
-                &NativeCrypto,
-            ) {
-                return Err(MempoolError::InvalidFrameSignature);
+            // Verify the claims of the protocol verifiers BEFORE admission and
+            // before any state is read (§Acceptance Algorithm, step 5): without this
+            // the unauthenticated `sender` field lets fabricated senders flood the
+            // pool for free (no balance is charged at admission). These claims
+            // depend on no state, so this is the only time they are verified: the
+            // prefix simulation and later revalidations skip them.
+            if !ethrex_vm::validate_protocol_verifier_claims(frame_tx, &NativeCrypto) {
+                return Err(MempoolError::InvalidFrameProof);
             }
 
             // EIP-8141 §Mempool: validate the prefix shape and structural rules.
-            // The full gas-budget check (prefix frame gas limits + sig cost ≤
-            // MAX_VERIFY_GAS) is the authoritative superset of the cheap
-            // sig-cost pre-filter above; both are kept for defence-in-depth.
+            // The full gas-budget check (prefix frame gas limits, proof frames
+            // included, ≤ MAX_VERIFY_GAS) is the authoritative superset of the
+            // cheap pre-filter above; both are kept for defence-in-depth.
             let prefix = frame_tx.validation_prefix().map_err(MempoolError::from)?;
             frame_tx
-                .validate_prefix_structure(&prefix)
+                .validate_prefix_structure(&prefix, FRAME_TX_MAX_VERIFY_GAS)
                 .map_err(MempoolError::from)?;
         }
 
@@ -9826,7 +9916,7 @@ impl Blockchain {
         // wire-wrapper cap (`MAX_BLOB_TX_SIZE`) in `add_blob_transaction_to_pool`,
         // which sums the core tx and the sidecar to match geth/nethermind/erigon
         // scope.
-        if !matches!(tx, Transaction::EIP4844Transaction(_)) {
+        if !tx.is_blob_carrying() {
             let encoded_len = tx.encode_canonical_len();
             if encoded_len > MAX_TX_SIZE {
                 return Err(MempoolError::TxSizeExceeded {
@@ -9856,12 +9946,16 @@ impl Blockchain {
         // execution-gas dimension and `tx.gas` as a whole is capped at
         // TX_MAX_TOTAL_GAS_LIMIT_AMSTERDAM instead. Mirrors levm's `default_hook`,
         // so the pool does not accept a transaction execution would reject.
+        // A frame transaction never runs that hook: EIP-8141 caps only its
+        // execution reservation (checked with the static constraints above) and
+        // leaves its state budgets to the block's state gas, so its `max_gas`
+        // has no cap of its own.
         let total_gas_cap = if fork >= Fork::Amsterdam {
             TX_MAX_TOTAL_GAS_LIMIT_AMSTERDAM
         } else {
             POST_OSAKA_GAS_LIMIT_CAP
         };
-        if fork >= Fork::Osaka && tx.gas_limit() > total_gas_cap {
+        if fork >= Fork::Osaka && !is_frame_tx && tx.gas_limit() > total_gas_cap {
             // https://eips.ethereum.org/EIPS/eip-7825, https://eips.ethereum.org/EIPS/eip-8037
             return Err(MempoolError::TxMaxGasLimitExceededError(
                 tx.hash(&NativeCrypto),
@@ -9869,13 +9963,24 @@ impl Blockchain {
             ));
         }
 
-        // Check gas limit is less than header's gas limit
-        if header.gas_limit < tx.gas_limit() {
+        // Check gas limit is less than header's gas limit. A frame transaction
+        // reserves its execution and state budgets each against its own
+        // dimension, so each must fit an empty block on its own; its `max_gas`
+        // sums both and reaches neither dimension in full.
+        let exceeds_block_gas_limit = if is_frame_tx {
+            ethrex_vm::check_2d_gas_allowance(tx, 0, 0, header.gas_limit).is_err()
+        } else {
+            header.gas_limit < tx.gas_limit()
+        };
+        if exceeds_block_gas_limit {
             return Err(MempoolError::TxGasLimitExceededError);
         }
 
-        // Check priority fee is less or equal than gas fee gap
-        if tx.max_priority_fee().unwrap_or(0) > tx.max_fee_per_gas().unwrap_or(0) {
+        // Check priority fee is less or equal than gas fee gap. An EIP-8141 frame
+        // transaction has no fee cap per gas: its `max_fee` budget caps the tip.
+        if let Some(max_fee_per_gas) = tx.max_fee_per_gas()
+            && tx.max_priority_fee().unwrap_or_default() > max_fee_per_gas
+        {
             return Err(MempoolError::TxTipAboveFeeCapError);
         }
 
@@ -10158,6 +10263,11 @@ impl Blockchain {
                     code_is_canonical,
                     max_cost: outcome.reservation_ceiling,
                     is_fee_bump_replacement: tx_to_replace_hash.is_some(),
+                    signer_dependencies: signer_dependencies(
+                        &prefix,
+                        paymaster,
+                        &outcome.recovered_signers,
+                    ),
                 });
             }
         }
@@ -10235,6 +10345,7 @@ impl Blockchain {
         // admission check must not leak a reservation.
         Ok(FramePaymasterReservation {
             paymaster: pm.paymaster,
+            signer_dependencies: pm.signer_dependencies,
             reserved_cost: pm.max_cost,
             is_canonical,
             paymaster_balance,
@@ -10307,18 +10418,17 @@ impl Blockchain {
             Transaction::LegacyTransaction(itx) => P2PTransaction::LegacyTransaction(itx),
             Transaction::EIP2930Transaction(itx) => P2PTransaction::EIP2930Transaction(itx),
             Transaction::EIP1559Transaction(itx) => P2PTransaction::EIP1559Transaction(itx),
-            Transaction::EIP4844Transaction(itx) => {
+            // A blob-carrying tx travels with its sidecar, an EIP-4844 tx and an
+            // EIP-8141 frame tx with blobs alike.
+            tx if tx.is_blob_carrying() => {
                 let Some(bundle) = self.mempool.get_blobs_bundle(*hash)? else {
                     return Err(StoreError::Custom(format!(
                         "Blob transaction present without its bundle: hash {hash}",
                     )));
                 };
-
-                P2PTransaction::EIP4844TransactionWithBlobs(WrappedEIP4844Transaction {
-                    tx: itx,
-                    wrapper_version: (bundle.version != 0).then_some(bundle.version),
-                    blobs_bundle: bundle,
-                })
+                P2PTransaction::with_blobs_bundle(tx, bundle).ok_or_else(|| {
+                    StoreError::Custom(format!("Transaction {hash} carries no blobs"))
+                })?
             }
             Transaction::EIP7702Transaction(itx) => P2PTransaction::EIP7702Transaction(itx),
             // Exclude privileged transactions as they are only created
@@ -10330,9 +10440,13 @@ impl Blockchain {
                 ));
             }
             Transaction::FeeTokenTransaction(itx) => P2PTransaction::FeeTokenTransaction(itx),
-            // Frame transactions (EIP-8141) have no blobs bundle, so no bundle
-            // lookup is needed; they are served on request like other typed txs.
             Transaction::FrameTransaction(itx) => P2PTransaction::FrameTransaction(itx),
+            // Blob-carrying, so taken by the arm above.
+            Transaction::EIP4844Transaction(_) => {
+                return Err(StoreError::Custom(format!(
+                    "Blob transaction {hash} without its blobs",
+                )));
+            }
         };
 
         Ok(result)
@@ -15481,6 +15595,35 @@ fn attach_stateless_validator(evm: &mut Evm) {
     evm.stateless_validator = Some(Arc::new(stateless::StatelessExecutor {
         crypto: ethrex_crypto::native_crypto_arc(),
     }));
+}
+
+/// The signer dependencies of a pending frame transaction (EIP-8151): the
+/// addresses its validation prefix recovered, other than its sender, each listed
+/// once. A recovery in the pay frame of a prefix with a separate paymaster is the
+/// paymaster's own, so it counts against `paymaster`.
+fn signer_dependencies(
+    prefix: &ValidationPrefix,
+    paymaster: Address,
+    recovered: &[RecoveredSigner],
+) -> Vec<SignerDependency> {
+    let pay_frame = matches!(
+        prefix.shape,
+        PrefixShape::OnlyVerifyPay | PrefixShape::DeployOnlyVerifyPay
+    )
+    .then_some(prefix.pay_index)
+    .flatten();
+    let mut dependencies: Vec<SignerDependency> = Vec::new();
+    for recovered in recovered {
+        let dependency = SignerDependency {
+            signer: recovered.address,
+            over_sig_hash: recovered.over_sig_hash,
+            paymaster: (Some(recovered.frame_index) == pay_frame).then_some(paymaster),
+        };
+        if !dependencies.contains(&dependency) {
+            dependencies.push(dependency);
+        }
+    }
+    dependencies
 }
 
 /// Performs post-execution checks

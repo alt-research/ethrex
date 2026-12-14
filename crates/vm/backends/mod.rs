@@ -275,13 +275,14 @@ impl Evm {
             receipt.frame_receipts = execution_report.frame_results.take().map(|results| {
                 results
                     .into_iter()
-                    .map(
-                        |(status, gas_used, logs)| ethrex_common::types::FrameReceipt {
+                    .map(|(status, gas_used, state_gas_used, logs)| {
+                        ethrex_common::types::FrameReceipt {
                             status,
                             gas_used,
+                            state_gas_used,
                             logs,
-                        },
-                    )
+                        }
+                    })
                     .collect()
             });
         }
@@ -370,13 +371,6 @@ impl Evm {
     pub fn apply_system_calls(&mut self, block_header: &BlockHeader) -> Result<(), EvmError> {
         let chain_config = self.db.store.get_chain_config()?;
         let fork = chain_config.fork(block_header.timestamp);
-
-        // EIP-8141: the expiry verifier predeploy must exist from Hegota
-        // activation onward. Idempotent install for the
-        // payload-build path; the block-import path is hooked in prepare_block.
-        if fork >= Fork::Hegota && matches!(self.vm_type, VMType::L1) {
-            LEVM::install_expiry_verifier_code(&mut self.db, self.crypto.as_ref())?;
-        }
 
         if block_header.parent_beacon_block_root.is_some() && fork >= Fork::Cancun {
             LEVM::beacon_root_contract_call(
@@ -555,10 +549,9 @@ pub struct FrameValidationOutcome {
     /// string for the admission error). `None` when `passed` is true.
     pub violation: Option<String>,
     /// An upper bound on what the payer can be charged in any block that may
-    /// include this transaction, used by the paymaster reservation accounting.
-    /// Not the consensus `max_cost` of TXPARAM 0x06: see
-    /// [`Evm::simulate_frame_validation_prefix`]'s reservation-ceiling helper for
-    /// why the blob term is priced at `max_fee_per_blob_gas` here.
+    /// include this transaction, used by the paymaster reservation accounting:
+    /// the transaction's `max_fee`, not the `max_cost` APPROVE collects at one
+    /// block's base fees.
     pub reservation_ceiling: ethrex_common::U256,
     /// The paymaster accessed by the prefix and whether its code matched the
     /// canonical paymaster hash. `None` when no distinct paymaster was
@@ -567,6 +560,9 @@ pub struct FrameValidationOutcome {
     /// Sender storage slots touched during the prefix, recorded for the
     /// admission-time revalidation affected-set (Phase 3).
     pub touched_sender_slots: Vec<ethrex_common::H256>,
+    /// The addresses `ecrecover` recovered during the prefix, other than the
+    /// sender (EIP-8151).
+    pub recovered_signers: Vec<ethrex_levm::validation_observer::RecoveredSigner>,
 }
 
 #[derive(Clone, Debug)]

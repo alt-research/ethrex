@@ -172,13 +172,15 @@ pub enum Opcode {
     LOG2 = 0xA2,
     LOG3 = 0xA3,
     LOG4 = 0xA4,
+    // EIP-7851
+    SETSELFDELEGATE = 0xA7,
     // EIP-8141 Frame Transaction opcodes
     APPROVE = 0xAA,
     TXPARAM = 0xB0,
     FRAMEDATALOAD = 0xB1,
     FRAMEDATACOPY = 0xB2,
     FRAMEPARAM = 0xB3,
-    SIGPARAM = 0xB4,
+    HASCLAIM = 0xB4,
     // EIP-8024
     DUPN = 0xE6,
     SWAPN = 0xE7,
@@ -334,12 +336,13 @@ impl From<u8> for Opcode {
             table[0xA2] = Opcode::LOG2;
             table[0xA3] = Opcode::LOG3;
             table[0xA4] = Opcode::LOG4;
+            table[0xA7] = Opcode::SETSELFDELEGATE;
             table[0xAA] = Opcode::APPROVE;
             table[0xB0] = Opcode::TXPARAM;
             table[0xB1] = Opcode::FRAMEDATALOAD;
             table[0xB2] = Opcode::FRAMEDATACOPY;
             table[0xB3] = Opcode::FRAMEPARAM;
-            table[0xB4] = Opcode::SIGPARAM;
+            table[0xB4] = Opcode::HASCLAIM;
             table[0x51] = Opcode::MLOAD;
             table[0x52] = Opcode::MSTORE;
             table[0x53] = Opcode::MSTORE8;
@@ -679,7 +682,81 @@ impl<'a> VM<'a> {
         opcode_table[Opcode::FRAMEDATALOAD as usize] = OpCodeFn::new::<OpFrameDataLoadHandler>();
         opcode_table[Opcode::FRAMEDATACOPY as usize] = OpCodeFn::new::<OpFrameDataCopyHandler>();
         opcode_table[Opcode::FRAMEPARAM as usize] = OpCodeFn::new::<OpFrameParamHandler>();
-        opcode_table[Opcode::SIGPARAM as usize] = OpCodeFn::new::<OpSigParamHandler>();
+        opcode_table[Opcode::HASCLAIM as usize] = OpCodeFn::new::<OpHasClaimHandler>();
+        // EIP-7851
+        opcode_table[Opcode::SETSELFDELEGATE as usize] =
+            OpCodeFn::new::<OpSetSelfDelegateHandler>();
+
+        opcode_table
+    }
+
+    /// The opcode table of the pure context a proof frame's verifier runs in
+    /// (EIP-8141 §Pure Context).
+    ///
+    /// A verifier computes a function of its input, `key || msg || proof`, and its
+    /// gas limit, using only its own code and the active precompiles. On top of
+    /// the `STATICCALL` restrictions, which the frame's static flag enforces, the
+    /// table makes every instruction that reads anything else an exceptional halt.
+    /// Swapping the table costs the ordinary dispatch loop nothing.
+    pub(crate) fn pure_opcode_table() -> &'static [OpCodeFn; 256] {
+        static PURE: [OpCodeFn; 256] = VM::<'static>::build_opcode_table_pure();
+        &PURE
+    }
+
+    #[allow(clippy::as_conversions, clippy::indexing_slicing)]
+    const fn build_opcode_table_pure() -> [OpCodeFn; 256] {
+        let fork_table: [OpCodeFn; 256] = Self::build_opcode_table_hegota();
+        let halt = OpCodeFn::new::<OpInvalidHandler>();
+        let mut opcode_table: [OpCodeFn; 256] = [halt; 256];
+
+        // Only the admitted instructions keep their handler; every other one halts,
+        // including any instruction a later EIP adds without admitting it here.
+        let admitted: [(u8, u8); 14] = [
+            // Arithmetic, comparison, bitwise logic and hashing.
+            (Opcode::STOP as u8, Opcode::SIGNEXTEND as u8),
+            (Opcode::LT as u8, Opcode::CLZ as u8),
+            (Opcode::KECCAK256 as u8, Opcode::KECCAK256 as u8),
+            // The verifier's input, its own code and return data.
+            (Opcode::CALLVALUE as u8, Opcode::CODECOPY as u8),
+            (Opcode::RETURNDATASIZE as u8, Opcode::RETURNDATACOPY as u8),
+            // Stack, memory and control flow.
+            (Opcode::POP as u8, Opcode::MSTORE8 as u8),
+            (Opcode::JUMP as u8, Opcode::JUMPDEST as u8),
+            (Opcode::MCOPY as u8, Opcode::MCOPY as u8),
+            (Opcode::PUSH0 as u8, Opcode::SWAP16 as u8),
+            (Opcode::DUPN as u8, Opcode::EXCHANGE as u8),
+            // State writes, which halt as in any static call.
+            (Opcode::SSTORE as u8, Opcode::SSTORE as u8),
+            (Opcode::TSTORE as u8, Opcode::TSTORE as u8),
+            (Opcode::LOG0 as u8, Opcode::LOG4 as u8),
+            // Creation, return, revert and self-destruct; CREATE and CREATE2 halt
+            // as state writes in a static call.
+            (Opcode::CREATE as u8, Opcode::CREATE as u8),
+        ];
+        let mut range = 0;
+        while range < admitted.len() {
+            let (first, last) = admitted[range];
+            let mut opcode = first as usize;
+            while opcode <= last as usize {
+                opcode_table[opcode] = fork_table[opcode];
+                opcode = opcode.saturating_add(1);
+            }
+            range = range.saturating_add(1);
+        }
+        let singles = [
+            Opcode::RETURN,
+            Opcode::REVERT,
+            Opcode::CREATE2,
+            Opcode::SELFDESTRUCT,
+        ];
+        let mut single = 0;
+        while single < singles.len() {
+            let opcode = singles[single] as usize;
+            opcode_table[opcode] = fork_table[opcode];
+            single = single.saturating_add(1);
+        }
+        // Calls: only a STATICCALL to an active precompile.
+        opcode_table[Opcode::STATICCALL as usize] = OpCodeFn::new::<OpPureStaticCallHandler>();
 
         opcode_table
     }
@@ -703,15 +780,19 @@ mod tests {
         // 0xEF is never assigned in any table -> it holds the invalid handler.
         for fork in [Fork::Osaka, Fork::Amsterdam] {
             let table = VM::build_opcode_table(fork);
-            for byte in [0xAAusize, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4] {
+            for byte in [0xA7usize, 0xAA, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4] {
                 assert!(
                     same_handler(table[byte], table[0xEF]),
-                    "frame opcode {byte:#x} must be invalid at {fork:?}"
+                    "Hegota opcode {byte:#x} must be invalid at {fork:?}"
                 );
             }
         }
         let hegota = VM::build_opcode_table(Fork::Hegota);
         assert!(!same_handler(hegota[0xAA], hegota[0xEF]));
+        assert!(!same_handler(hegota[0xA7], hegota[0xEF]));
+        // A proof frame's pure context admits no SETSELFDELEGATE.
+        let pure = VM::pure_opcode_table();
+        assert!(same_handler(pure[0xA7], hegota[0xEF]));
     }
 
     #[test]

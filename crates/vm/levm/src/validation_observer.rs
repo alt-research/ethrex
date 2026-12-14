@@ -10,15 +10,14 @@
 //! else, so normal block execution and block building pay a single `if active`
 //! branch in the dispatch loop and nothing more (mirrors `LevmOpcodeTracer`).
 //!
-//! ## OQ4 — SETDELEGATE is vacuous
-//! The draft EIP's validation-trace rules reference a `SETDELEGATE` operation
-//! used by deploy frames to install an EIP-7702 delegation for the sender. There
-//! is no `SETDELEGATE` opcode in `opcodes.rs` (the ethrex LEVM opcode set), so
-//! the deploy-frame delegation allowance reduces to what the actual opcode set
-//! can express: `CREATE`/`CREATE2` plus `SSTORE` writing to the sender's own
-//! storage. The observer therefore permits exactly those state effects inside
-//! the deploy frame and bans all other state writes; there is no separate
-//! `SETDELEGATE` allowance to model.
+//! ## Deploy-frame state writes
+//! The deploy frame may install code at the sender: the observer permits
+//! `CREATE`/`CREATE2` and `SSTORE` to the sender's own storage inside it, and
+//! bans every other state write. The EIP's rules also name a `SETDELEGATE`
+//! operation (EIP-7819) for the deploy frame, which the opcode set does not
+//! have, so there is no allowance to model for it. EIP-7851's
+//! `SETSELFDELEGATE` (`0xA7`) is banned in every prefix frame, deploy frame
+//! included, as `SELFDESTRUCT` is (see `VM::check_validation_banned_opcode`).
 //!
 //! ## Canonical-pay-frame exemption
 //! ERC-7562 exempts the canonical paymaster's pay frame from the storage/call
@@ -31,6 +30,16 @@
 //! the exemption flips on for free once the canonical code hash is pinned.
 
 use ethrex_common::{Address, H256};
+
+/// An address `ecrecover` recovered during prefix simulation (EIP-8151).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveredSigner {
+    pub address: Address,
+    /// Index of the frame that recovered it.
+    pub frame_index: usize,
+    /// Whether the recovered digest is the transaction's signature hash.
+    pub over_sig_hash: bool,
+}
 
 /// A validation-trace rule violation detected during prefix simulation.
 ///
@@ -83,11 +92,13 @@ pub struct ValidationObserver {
     /// 0 = DEFAULT, 1 = VERIFY, 2 = SENDER). Set by the harness before each
     /// frame runs.
     pub current_frame_mode: u8,
-    /// Address of the canonical EXPIRY_VERIFIER predeploy (0x…8141). `TIMESTAMP`
-    /// is permitted only when `current_call_frame.code_address` equals this value,
-    /// which allows TIMESTAMP inside a nested call *into* the predeploy while
-    /// correctly banning it in any callee of an expiry frame that routes execution
-    /// elsewhere (an under-reject the per-top-frame boolean could not prevent).
+    /// `EXPIRY_VERIFIER`. `TIMESTAMP` is permitted only when
+    /// `current_call_frame.code_address` equals this value, which allows TIMESTAMP
+    /// inside a nested call *into* the verifier while correctly banning it in any
+    /// callee of an expiry frame that routes execution elsewhere (an under-reject the
+    /// per-top-frame boolean could not prevent). Matching the address is matching the
+    /// canonical code: the address belongs to a keyless deployment transaction, so
+    /// that code is the only code it can ever hold.
     pub expiry_verifier: Address,
     /// Index of the canonical paymaster's pay frame, if any. Always `None`
     /// (OQ1, see module docs); the access-restriction skip is wired for the
@@ -100,6 +111,11 @@ pub struct ValidationObserver {
     /// Sender storage slots touched (read or written) during the prefix. Recorded
     /// for the admission-time revalidation affected-set (Phase 3).
     pub touched_sender_slots: Vec<H256>,
+    /// The addresses `ecrecover` recovered and checked the code of (EIP-8151),
+    /// other than the sender, each with the index of the frame that recovered it
+    /// and whether the recovery was over the transaction's signature hash. The
+    /// pool limits how many pending transactions depend on one such address.
+    pub recovered_signers: Vec<RecoveredSigner>,
     /// First violation observed, if any.
     pub violation: Option<FrameSimViolation>,
 }
@@ -118,6 +134,7 @@ impl ValidationObserver {
             canonical_paymaster_pay_frame: None,
             last_opcode: 0,
             touched_sender_slots: Vec::new(),
+            recovered_signers: Vec::new(),
             violation: None,
         }
     }
@@ -140,7 +157,24 @@ impl ValidationObserver {
             canonical_paymaster_pay_frame: None,
             last_opcode: 0,
             touched_sender_slots: Vec::new(),
+            recovered_signers: Vec::new(),
             violation: None,
+        }
+    }
+
+    /// Records an address `ecrecover` recovered in the current frame, unless it
+    /// is the sender, whose code the transaction already depends on.
+    pub fn record_recovered_signer(&mut self, address: Address, over_sig_hash: bool) {
+        if address == self.sender {
+            return;
+        }
+        let signer = RecoveredSigner {
+            address,
+            frame_index: self.current_frame_index,
+            over_sig_hash,
+        };
+        if !self.recovered_signers.contains(&signer) {
+            self.recovered_signers.push(signer);
         }
     }
 

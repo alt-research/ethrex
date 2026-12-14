@@ -2004,6 +2004,7 @@ mod test {
                 receipt.frame_receipts = Some(vec![FrameReceipt {
                     status: 1,
                     gas_used: 21_000,
+                    state_gas_used: 0,
                     logs: receipt.logs.clone(),
                 }]);
             }

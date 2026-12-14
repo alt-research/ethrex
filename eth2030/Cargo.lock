@@ -3565,6 +3565,7 @@ dependencies = [
  "hex-literal",
  "k256",
  "kzg-rs",
+ "lean_sphincs",
  "malachite",
  "num-bigint 0.4.8",
  "p256",

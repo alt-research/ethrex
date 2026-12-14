@@ -7,9 +7,10 @@ use super::{
 };
 use crate::system_contracts::{
     AMSTERDAM_REQUEST_PREDEPLOYS, BEACON_ROOTS_ADDRESS, BUILDER_DEPOSIT_CONTRACT_ADDRESS,
-    BUILDER_EXIT_CONTRACT_ADDRESS, CONSOLIDATION_REQUEST_PREDEPLOY_ADDRESS,
-    EXPIRY_VERIFIER_PREDEPLOY, EXPIRY_VERIFIER_RUNTIME_BYTECODE, HISTORY_STORAGE_ADDRESS,
-    PRAGUE_SYSTEM_CONTRACTS, SYSTEM_ADDRESS, WITHDRAWAL_REQUEST_PREDEPLOY_ADDRESS,
+    BUILDER_EXIT_CONTRACT_ADDRESS, BUILDER_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS,
+    CONSOLIDATION_REQUEST_PREDEPLOY_ADDRESS, HEGOTA_REQUEST_PREDEPLOYS, HISTORY_STORAGE_ADDRESS,
+    PRAGUE_SYSTEM_CONTRACTS, SYSTEM_ADDRESS, VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS,
+    WITHDRAWAL_REQUEST_PREDEPLOY_ADDRESS,
 };
 use crate::{EvmError, ExecutionResult, SimulationTxError};
 use bytes::Bytes;
@@ -245,14 +246,15 @@ pub struct LEVM;
 /// execution report's `frame_results`. Returns `None` when the report carries
 /// no frame results.
 fn frame_receipts_from(
-    frame_results: Option<Vec<(u8, u64, Vec<Log>)>>,
+    frame_results: Option<Vec<ethrex_levm::errors::FrameResult>>,
 ) -> Option<Vec<FrameReceipt>> {
     frame_results.map(|results| {
         results
             .into_iter()
-            .map(|(status, gas_used, logs)| FrameReceipt {
+            .map(|(status, gas_used, state_gas_used, logs)| FrameReceipt {
                 status,
                 gas_used,
+                state_gas_used,
                 logs,
             })
             .collect()
@@ -426,7 +428,19 @@ pub fn check_2d_gas_allowance(
     block_gas_used_state: u64,
     block_gas_limit: u64,
 ) -> Result<(), EvmError> {
-    let tx_gas = tx.gas_limit();
+    // A frame transaction declares its two budgets separately, so each dimension
+    // reserves only what can be spent in it: the execution side is the EIP-8141
+    // execution reservation (`intrinsic + Σ limits.execution`, or the calldata floor,
+    // whichever binds) and the state side is the frames' total state budget.
+    // Reserving the combined figure in both dimensions would double-count every
+    // frame transaction.
+    let (tx_regular_gas, tx_state_gas) = match tx {
+        Transaction::FrameTransaction(frame_tx) => (
+            frame_tx.execution_reservation(),
+            frame_tx.total_frame_state_gas(),
+        ),
+        _ => (tx.gas_limit(), tx.gas_limit()),
+    };
     let regular_available = block_gas_limit.saturating_sub(block_gas_used_regular);
     let state_available = block_gas_limit.saturating_sub(block_gas_used_state);
 
@@ -434,7 +448,7 @@ pub fn check_2d_gas_allowance(
     // TX_MAX_GAS_LIMIT. The spec uses the full tx gas with no intrinsic
     // subtraction; intrinsic underfunding is rejected separately in transaction
     // validation, not by this inclusion check.
-    let regular_contrib = tx_gas.min(TX_MAX_GAS_LIMIT_AMSTERDAM);
+    let regular_contrib = tx_regular_gas.min(TX_MAX_GAS_LIMIT_AMSTERDAM);
     if regular_contrib > regular_available {
         return Err(EvmError::Transaction(format!(
             "Gas allowance exceeded: regular dim worst-case {regular_contrib} > \
@@ -444,7 +458,7 @@ pub fn check_2d_gas_allowance(
     }
 
     // State dim: worst-case state contribution = full tx.gas.
-    let state_contrib = tx_gas;
+    let state_contrib = tx_state_gas;
     if state_contrib > state_available {
         return Err(EvmError::Transaction(format!(
             "Gas allowance exceeded: state dim worst-case {state_contrib} > \
@@ -3342,12 +3356,12 @@ impl WarmedTx {
         }
         if let Some(frames) = &self.report.frame_results {
             *total = total.checked_add(alloc_size_bound(frames.capacity().saturating_mul(
-                core::mem::size_of::<(u8, u64, Vec<ethrex_common::types::Log>)>(),
+                core::mem::size_of::<(u8, u64, u64, Vec<ethrex_common::types::Log>)>(),
             )))?;
             if *total > budget {
                 return None;
             }
-            for (_, _, logs) in frames {
+            for (_, _, _, logs) in frames {
                 *total = total.checked_add(alloc_size_bound(
                     logs.capacity()
                         .saturating_mul(core::mem::size_of::<ethrex_common::types::Log>()),
@@ -19217,11 +19231,17 @@ impl LEVM {
         vm_type: VMType,
         base_blob_fee_per_gas: U256,
     ) -> Result<Environment, VMError> {
-        let gas_price: U256 = calculate_gas_price_for_tx(
-            tx,
-            block_header.base_fee_per_gas.unwrap_or_default(),
-            &vm_type,
-        )?;
+        let base_fee_per_gas = block_header.base_fee_per_gas.unwrap_or_default();
+        let gas_price: U256 = match tx {
+            // EIP-8141: `GASPRICE` reports the price the `max_fee` budget pays per
+            // unit of gas at this block's base fees. A budget below the requirement
+            // leaves the transaction invalid, which the VM reports in its place in
+            // the validation order, before any frame can read this.
+            Transaction::FrameTransaction(frame_tx) => frame_tx
+                .fee_budget(U256::from(base_fee_per_gas), base_blob_fee_per_gas)
+                .map_or(U256::from(base_fee_per_gas), |budget| budget.gas_price),
+            _ => calculate_gas_price_for_tx(tx, base_fee_per_gas, &vm_type)?,
+        };
 
         let block_excess_blob_gas = block_header.excess_blob_gas;
         let env = Environment {
@@ -19243,8 +19263,8 @@ impl LEVM {
             block_excess_blob_gas,
             block_blob_gas_used: block_header.blob_gas_used,
             tx_blob_hashes: tx.blob_versioned_hashes(),
-            tx_max_priority_fee_per_gas: tx.max_priority_fee().map(U256::from),
-            tx_max_fee_per_gas: tx.max_fee_per_gas().map(U256::from),
+            tx_max_priority_fee_per_gas: tx.max_priority_fee(),
+            tx_max_fee_per_gas: tx.max_fee_per_gas(),
             tx_max_fee_per_blob_gas: tx.max_fee_per_blob_gas(),
             tx_nonce: tx.nonce(),
             block_gas_limit: block_header.gas_limit,
@@ -19671,12 +19691,14 @@ impl LEVM {
                     reservation_ceiling: Self::frame_tx_reservation_ceiling(frame_tx),
                     accessed_paymaster: None,
                     touched_sender_slots: Vec::new(),
+                    recovered_signers: Vec::new(),
                 });
             }
         };
 
         let reservation_ceiling = Self::frame_tx_reservation_ceiling(frame_tx);
         let touched_sender_slots = vm.validation_observer.touched_sender_slots.clone();
+        let recovered_signers = vm.validation_observer.recovered_signers.clone();
         // The payer established by the prefix is the paymaster (OQ2: the
         // APPROVE-payment address is treated uniformly as "paymaster", including
         // the self-funded sender). Its canonical flag is always false (OQ1: no
@@ -19693,6 +19715,7 @@ impl LEVM {
                 reservation_ceiling,
                 accessed_paymaster,
                 touched_sender_slots,
+                recovered_signers,
             });
         }
 
@@ -19704,6 +19727,7 @@ impl LEVM {
                 reservation_ceiling,
                 accessed_paymaster,
                 touched_sender_slots,
+                recovered_signers,
             });
         }
 
@@ -19716,6 +19740,7 @@ impl LEVM {
                 reservation_ceiling,
                 accessed_paymaster,
                 touched_sender_slots,
+                recovered_signers,
             });
         }
 
@@ -19729,6 +19754,7 @@ impl LEVM {
                     reservation_ceiling,
                     accessed_paymaster,
                     touched_sender_slots,
+                    recovered_signers,
                 });
             }
         }
@@ -19744,6 +19770,7 @@ impl LEVM {
                 reservation_ceiling,
                 accessed_paymaster,
                 touched_sender_slots,
+                recovered_signers,
             });
         }
 
@@ -19753,34 +19780,17 @@ impl LEVM {
             reservation_ceiling,
             accessed_paymaster,
             touched_sender_slots,
+            recovered_signers,
         })
     }
 
-    /// Mempool reservation ceiling for a frame transaction:
-    /// `max_gas * max_fee_per_gas + len(blob_hashes) * 131072 * max_fee_per_blob_gas`,
-    /// saturating.
+    /// Mempool reservation ceiling for a frame transaction: its `max_fee`.
     ///
-    /// The consensus `max_cost` that APPROVE collects prices blobs at the
-    /// including block's `blob_base_fee` (EIP-8141 §Gas Accounting, TXPARAM 0x06;
-    /// `load_tx_param` 0x06 in `opcode_handlers/frame_tx.rs`). That rate is not
-    /// known at admission — the simulation runs against the current head, while
-    /// execution charges the base fee of whichever later block includes the
-    /// transaction — and the blob base fee moves per block, so pricing the
-    /// reservation at the head's rate could reserve less than the eventual charge.
-    /// `max_fee_per_blob_gas >= blob_base_fee` is an inclusion condition
-    /// (EIP-8141 §Blob handling), so the declared max rate bounds every block that
-    /// can include the transaction and keeps this a true ceiling.
-    ///
-    /// Intentionally saturating (not checked): the TXPARAM 0x06 consensus handler
-    /// uses checked_mul/checked_add and halts on overflow. Saturating to
-    /// `U256::MAX` here only makes the reservation larger, never smaller.
+    /// The `max_cost` that APPROVE collects depends on the base fees of the
+    /// including block, which are not known at admission. `max_fee` bounds it at
+    /// any base fees, so EIP-8141 reserves that instead.
     fn frame_tx_reservation_ceiling(frame_tx: &ethrex_common::types::FrameTransaction) -> U256 {
-        let gas_cost =
-            U256::from(frame_tx.max_fee_per_gas).saturating_mul(U256::from(frame_tx.max_gas()));
-        let blob_cost = U256::from(frame_tx.blob_versioned_hashes.len())
-            .saturating_mul(U256::from(131072u64))
-            .saturating_mul(frame_tx.max_fee_per_blob_gas);
-        gas_cost.saturating_add(blob_cost)
+        frame_tx.max_fee
     }
 
     pub fn get_state_transitions(
@@ -19887,43 +19897,6 @@ impl LEVM {
             vm_type,
             crypto,
         )?;
-        Ok(())
-    }
-
-    /// Install the canonical EIP-8141 expiry verifier runtime code at
-    /// EXPIRY_VERIFIER on Hegota activation (EIP-8141: "At
-    /// activation, clients must install..."). Idempotent: writes only when
-    /// the existing code differs, so exactly one account update is produced
-    /// (at the first Hegota block) and none afterwards.
-    pub fn install_expiry_verifier_code(
-        db: &mut GeneralizedDatabase,
-        crypto: &dyn Crypto,
-    ) -> Result<(), EvmError> {
-        // Predeploy convention (matches the genesis predeploys 4788/2935/7002/7251).
-        const PREDEPLOY_NONCE: u64 = 1;
-
-        let current = db.get_account_code(EXPIRY_VERIFIER_PREDEPLOY.address)?;
-        if current.code() == EXPIRY_VERIFIER_RUNTIME_BYTECODE.as_slice() {
-            return Ok(());
-        }
-        let code = Code::from_bytecode(
-            Bytes::from_static(&EXPIRY_VERIFIER_RUNTIME_BYTECODE),
-            crypto,
-        );
-        let code_hash = code.hash;
-        // Record BAL code/nonce changes if recording is active, so a BAL
-        // reconstructor reproduces the same post-state (it takes nonce from
-        // prestate otherwise).
-        if let Some(recorder) = db.bal_recorder_mut() {
-            recorder.record_code_change(EXPIRY_VERIFIER_PREDEPLOY.address, code.code_bytes());
-            recorder.record_nonce_change(EXPIRY_VERIFIER_PREDEPLOY.address, PREDEPLOY_NONCE);
-        }
-        let acc = db
-            .get_account_mut(EXPIRY_VERIFIER_PREDEPLOY.address)
-            .map_err(EvmError::from)?;
-        acc.info.code_hash = code_hash;
-        acc.info.nonce = PREDEPLOY_NONCE;
-        db.codes.entry(code_hash).or_insert(code);
         Ok(())
     }
 
@@ -20051,6 +20024,40 @@ impl LEVM {
         }
     }
 
+    /// Dequeues the EIP-8483 post-quantum registration requests queued in the
+    /// predeploy at `predeploy`, by a system call with empty calldata. Missing
+    /// code or a failed call invalidates the block.
+    pub(crate) fn dequeue_pq_registration_requests(
+        block_header: &BlockHeader,
+        db: &mut GeneralizedDatabase,
+        predeploy: Address,
+        vm_type: VMType,
+        crypto: &dyn Crypto,
+    ) -> Result<ExecutionReport, EvmError> {
+        if let VMType::L2(_) = vm_type {
+            return Err(EvmError::InvalidEVM(
+                "dequeue_pq_registration_requests should not be called for L2 VM".to_string(),
+            ));
+        }
+
+        let report = generic_system_contract_levm(
+            block_header,
+            Bytes::new(),
+            db,
+            predeploy,
+            SYSTEM_ADDRESS,
+            vm_type,
+            crypto,
+        )?;
+
+        match report.result {
+            TxResult::Success => Ok(report),
+            TxResult::Revert(vm_error) => Err(EvmError::SystemContractCallFailed(format!(
+                "REVERT when dequeuing post-quantum registration requests from {predeploy:#x} with error: {vm_error:?}. According to EIP-8483, the revert of this system call invalidates the block.",
+            ))),
+        }
+    }
+
     pub fn create_access_list(
         mut tx: GenericTransaction,
         header: &BlockHeader,
@@ -20102,13 +20109,6 @@ impl LEVM {
         // TODO: I don't like deciding the behavior based on the VMType here.
         if let VMType::L2(_) = vm_type {
             return Ok(());
-        }
-
-        // EIP-8141: the expiry verifier predeploy must exist from Hegota
-        // activation onward. Idempotent install; also
-        // hooked in apply_system_calls for the payload-build path.
-        if fork >= Fork::Hegota {
-            Self::install_expiry_verifier_code(db, crypto)?;
         }
 
         if block_header.parent_beacon_block_root.is_some() && fork >= Fork::Cancun {
@@ -20180,13 +20180,15 @@ pub fn generic_system_contract_levm(
     // The error that should be returned for the relevant contracts is indicated in the following:
     // https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7002.md#empty-code-failure
     // https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7251.md#empty-code-failure
-    // EIP-8282 applies the same empty-code-failure rule to the builder deposit/exit predeploys.
-    // No extra fork guard is needed here: builder predeploy addresses only reach this function via
-    // extract_all_requests_levm, which gates them on fork >= Amsterdam, so a Prague/Osaka block
-    // never passes a builder address to this check.
+    // EIP-8282 applies the same empty-code-failure rule to the builder deposit/exit predeploys,
+    // and EIP-8483 to the post-quantum registration predeploys.
+    // No extra fork guard is needed here: these predeploy addresses only reach this function via
+    // extract_all_requests_levm, which gates them on their fork, so an earlier block never passes
+    // one of them to this check.
     if PRAGUE_SYSTEM_CONTRACTS
         .iter()
         .chain(AMSTERDAM_REQUEST_PREDEPLOYS.iter())
+        .chain(HEGOTA_REQUEST_PREDEPLOYS.iter())
         .any(|contract| contract.address == contract_address)
         && db.get_account_code(contract_address)?.is_empty()
     {
@@ -20232,6 +20234,8 @@ struct SystemRequestsData {
     consolidation_data: Vec<u8>,
     amsterdam_builder_data: Option<(Vec<u8>, Vec<u8>)>,
     orbit: Vec<Requests>,
+    /// EIP-8483 validator and builder post-quantum registration request data (Hegota+).
+    hegota_pq_registration_data: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 /// Runs the DB-mutating Prague/Amsterdam system request calls (`read_withdrawal_requests`,
@@ -20274,6 +20278,31 @@ fn extract_system_requests_levm(
     } else {
         None
     };
+    // EIP-8483: after the EIP-8282 builder exits, the post-quantum registration
+    // requests of validators and then of builders.
+    let hegota_pq_registration_data = if fork >= Fork::Hegota {
+        let validator_data: Vec<u8> = LEVM::dequeue_pq_registration_requests(
+            header,
+            db,
+            VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS.address,
+            vm_type,
+            crypto,
+        )?
+        .output
+        .into();
+        let builder_data: Vec<u8> = LEVM::dequeue_pq_registration_requests(
+            header,
+            db,
+            BUILDER_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS.address,
+            vm_type,
+            crypto,
+        )?
+        .output
+        .into();
+        Some((validator_data, builder_data))
+    } else {
+        None
+    };
     let mut orbit = Vec::new();
     if ethrex_levm::orbit::active(chain_config.chain_id.into(), fork).is_some() {
         for queue in ethrex_levm::orbit::QUEUES {
@@ -20313,6 +20342,7 @@ fn extract_system_requests_levm(
         withdrawals_data,
         consolidation_data,
         amsterdam_builder_data,
+        hegota_pq_registration_data,
     }))
 }
 
@@ -20325,17 +20355,17 @@ fn finish_all_requests_levm(
         .ok_or(EvmError::InvalidDepositRequest)?;
     let withdrawals = Requests::from_withdrawals_data(sys.withdrawals_data);
     let consolidation = Requests::from_consolidation_data(sys.consolidation_data);
-    let mut requests = Vec::with_capacity(if sys.amsterdam_builder_data.is_some() {
-        5
-    } else {
-        3
-    });
+    let mut requests = Vec::with_capacity(7);
     requests.push(deposits);
     requests.push(withdrawals);
     requests.push(consolidation);
     if let Some((builder_deposit_data, builder_exit_data)) = sys.amsterdam_builder_data {
         requests.push(Requests::from_builder_deposit_data(builder_deposit_data));
         requests.push(Requests::from_builder_exit_data(builder_exit_data));
+    }
+    if let Some((validator_data, builder_data)) = sys.hegota_pq_registration_data {
+        requests.push(Requests::ValidatorPqRegistration(validator_data));
+        requests.push(Requests::BuilderPqRegistration(builder_data));
     }
     requests.extend(sys.orbit);
     Ok(requests)
@@ -20393,7 +20423,7 @@ pub fn calculate_gas_price_for_tx(
         fee_per_gas += operator_fee_config.operator_fee_per_gas;
     }
 
-    Ok(min(max_priority_fee + fee_per_gas, max_fee_per_gas).into())
+    Ok(min(max_priority_fee + fee_per_gas, max_fee_per_gas))
 }
 
 /// When basefee tracking is disabled  (ie. env.disable_base_fee = true; env.disable_block_gas_limit = true;)
@@ -21338,6 +21368,17 @@ mod burned_fees_tests {
             .with_account(
                 BUILDER_EXIT_CONTRACT_ADDRESS.address,
                 U256::zero(),
+                Some(stop.clone()),
+            )
+            // EIP-8483 (Hegota, so LStar) registration predeploys require non-empty code.
+            .with_account(
+                VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS.address,
+                U256::zero(),
+                Some(stop.clone()),
+            )
+            .with_account(
+                BUILDER_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS.address,
+                U256::zero(),
                 Some(stop),
             );
         GeneralizedDatabase::new(Arc::new(mock))
@@ -21410,6 +21451,17 @@ mod burned_fees_tests {
             )
             .with_account(
                 BUILDER_EXIT_CONTRACT_ADDRESS.address,
+                U256::zero(),
+                Some(stop.clone()),
+            )
+            // EIP-8483 (Hegota, so LStar) registration predeploys require non-empty code.
+            .with_account(
+                VALIDATOR_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS.address,
+                U256::zero(),
+                Some(stop.clone()),
+            )
+            .with_account(
+                BUILDER_PQ_REGISTRATION_REQUEST_PREDEPLOY_ADDRESS.address,
                 U256::zero(),
                 Some(stop),
             )

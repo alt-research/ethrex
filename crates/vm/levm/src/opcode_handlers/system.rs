@@ -21,7 +21,7 @@ use crate::{
     opcode_handlers::OpcodeHandler,
     precompiles,
     utils::{address_to_word, word_to_address, *},
-    vm::{Substate, VM},
+    vm::{FrameTxContext, Substate, VM},
 };
 use bytes::Bytes;
 use ethrex_common::seeded_hash::SeededHashMap;
@@ -35,12 +35,12 @@ use std::mem;
 type PeekCodeRef<'db> = (Option<&'db Code>, Option<(Address, u64)>);
 
 /// Fast inline check for whether a bytecode slice could be an EIP-7702 delegation indicator
-/// (`0xef0100 || 20-byte address`, always exactly 23 bytes). 99.9%+ of contract code has
+/// (`0xef0100 or 0xef0101 followed by a 20-byte address`, always exactly 23 bytes). 99.9%+ of contract code has
 /// `len != 23`, turning the hot-path check into a single integer comparison.
 #[inline(always)]
 fn code_might_be_delegation(bytes: &[u8]) -> bool {
     const DELEGATION_LEN: usize = 23;
-    bytes.len() == DELEGATION_LEN && bytes.starts_with(&crate::constants::SET_CODE_DELEGATION_BYTES)
+    bytes.len() == DELEGATION_LEN && bytes.starts_with(&[0xef, 0x01])
 }
 
 /// Cold path for EIP-7702 delegation indicator parsing (returns `(None, Some((auth, cost)))`
@@ -52,7 +52,7 @@ fn peek_delegation_cold<'db>(
     substate: &Substate,
     fork: Fork,
 ) -> Result<PeekCodeRef<'db>, VMError> {
-    if !code_has_delegation(code.code())? {
+    if !code_has_delegation(code.code(), fork)? {
         return Ok(((!code.is_empty()).then_some(code), None));
     }
     let auth_address = get_authorized_address_from_code(code.code())?;
@@ -182,6 +182,57 @@ fn record_bal_call_touch_split(
     }
 }
 
+/// Implementation for the `SETSELFDELEGATE` opcode (EIP-7851).
+///
+/// Records `0xef0101 || delegate` as the pending code of the executing account and
+/// ends the frame, as `RETURN` with no data would, pushing nothing. The pending
+/// code is written when the top-level frame ends without reverting or halting.
+/// The executing account's own code, not the code it runs, must be a delegation
+/// indicator, and `delegate` must not be zero. The instruction costs the access,
+/// plus the write when the new indicator differs from the account's pending one,
+/// or from its code if none is pending. `delegate` is not accessed.
+pub struct OpSetSelfDelegateHandler;
+impl OpcodeHandler for OpSetSelfDelegateHandler {
+    #[inline(always)]
+    fn eval(vm: &mut VM<'_>) -> Result<OpcodeResult, VMError> {
+        if vm.current_call_frame.is_static {
+            return Err(ExceptionalHalt::OpcodeNotAllowedInStaticContext.into());
+        }
+        let [delegate] = *vm.current_call_frame.stack.pop()?;
+        let delegate = word_to_address(delegate);
+
+        let authority = vm.current_call_frame.to;
+        let fork = vm.env.config.fork;
+        let code = vm.db.get_account_code(authority)?.code();
+        if !code_has_delegation(code, fork)? {
+            return Err(ExceptionalHalt::SelfDelegateWithoutDelegation.into());
+        }
+        if delegate.is_zero() {
+            return Err(ExceptionalHalt::SelfDelegateToZeroAddress.into());
+        }
+
+        // Every failure above halts and consumes the frame's gas, so the access is
+        // charged once, with the write.
+        let unchanged = match vm.substate.pending_delegate(authority) {
+            Some(pending) => pending == delegate,
+            None => {
+                code.strip_prefix(&ethrex_common::types::ECDSA_DISABLED_DELEGATION_PREFIX[..])
+                    == Some(delegate.as_bytes())
+            }
+        };
+        let gas_cost = if unchanged {
+            gas_cost::SETSELFDELEGATE_ACCESS_GAS
+        } else {
+            gas_cost::SETSELFDELEGATE_ACCESS_GAS + gas_cost::SETSELFDELEGATE_WRITE_GAS
+        };
+        vm.current_call_frame.increase_consumed_gas(gas_cost)?;
+
+        vm.substate.add_pending_delegation(authority, delegate);
+        vm.current_call_frame.output = ReturnData::default();
+        Ok(OpcodeResult::Halt)
+    }
+}
+
 pub struct OpCallHandler;
 impl OpcodeHandler for OpCallHandler {
     #[inline(always)]
@@ -247,7 +298,7 @@ impl OpcodeHandler for OpCallHandler {
             vm.db.store.as_ref(),
             &vm.substate,
             fork,
-            callee_code_hash,
+            callee_code_hash.filter(|_| crate::utils::follows_delegation(&callee, fork)),
         )?;
         let is_delegation_7702 = delegation.is_some();
         let (eip7702_gas_consumed, code_address) = match delegation {
@@ -298,7 +349,9 @@ impl OpcodeHandler for OpCallHandler {
                 auth_address,
                 access_cost,
             )?;
-            delegate_hash.and_then(|ch| vm.db.codes.get(&ch))
+            delegate_hash
+                .filter(|_| crate::utils::follows_delegation(&auth_address, fork))
+                .and_then(|ch| vm.db.codes.get(&ch))
         } else {
             target_code_ref
         };
@@ -436,6 +489,7 @@ impl OpcodeHandler for OpCallHandler {
             return_len,
             bytecode,
             is_precompile,
+            is_delegation_7702,
             needs_state_gas,
             None,
         )
@@ -489,7 +543,7 @@ impl OpcodeHandler for OpCallCodeHandler {
             vm.db.store.as_ref(),
             &vm.substate,
             fork,
-            target_code_hash,
+            target_code_hash.filter(|_| crate::utils::follows_delegation(&address, fork)),
         )?;
         let is_delegation_7702 = delegation.is_some();
         let (eip7702_gas_consumed, code_address) = match delegation {
@@ -532,7 +586,9 @@ impl OpcodeHandler for OpCallCodeHandler {
                 auth_address,
                 access_cost,
             )?;
-            delegate_hash.and_then(|ch| vm.db.codes.get(&ch))
+            delegate_hash
+                .filter(|_| crate::utils::follows_delegation(&auth_address, fork))
+                .and_then(|ch| vm.db.codes.get(&ch))
         } else {
             target_code_ref
         };
@@ -619,6 +675,7 @@ impl OpcodeHandler for OpCallCodeHandler {
             return_len,
             bytecode,
             is_precompile,
+            is_delegation_7702,
             false,
             Some(address),
         )
@@ -660,7 +717,7 @@ impl OpcodeHandler for OpDelegateCallHandler {
             vm.db.store.as_ref(),
             &vm.substate,
             fork,
-            target_code_hash,
+            target_code_hash.filter(|_| crate::utils::follows_delegation(&address, fork)),
         )?;
         let is_delegation_7702 = delegation.is_some();
         let (eip7702_gas_consumed, code_address) = match delegation {
@@ -702,7 +759,9 @@ impl OpcodeHandler for OpDelegateCallHandler {
                 auth_address,
                 access_cost,
             )?;
-            delegate_hash.and_then(|ch| vm.db.codes.get(&ch))
+            delegate_hash
+                .filter(|_| crate::utils::follows_delegation(&auth_address, fork))
+                .and_then(|ch| vm.db.codes.get(&ch))
         } else {
             target_code_ref
         };
@@ -777,6 +836,7 @@ impl OpcodeHandler for OpDelegateCallHandler {
             return_len,
             bytecode,
             is_precompile,
+            is_delegation_7702,
             false,
             None,
         )
@@ -818,7 +878,7 @@ impl OpcodeHandler for OpStaticCallHandler {
             vm.db.store.as_ref(),
             &vm.substate,
             fork,
-            target_code_hash,
+            target_code_hash.filter(|_| crate::utils::follows_delegation(&address, fork)),
         )?;
         let is_delegation_7702 = delegation.is_some();
         let (eip7702_gas_consumed, code_address) = match delegation {
@@ -860,7 +920,9 @@ impl OpcodeHandler for OpStaticCallHandler {
                 auth_address,
                 access_cost,
             )?;
-            delegate_hash.and_then(|ch| vm.db.codes.get(&ch))
+            delegate_hash
+                .filter(|_| crate::utils::follows_delegation(&auth_address, fork))
+                .and_then(|ch| vm.db.codes.get(&ch))
         } else {
             target_code_ref
         };
@@ -933,6 +995,7 @@ impl OpcodeHandler for OpStaticCallHandler {
             return_len,
             bytecode,
             is_precompile,
+            is_delegation_7702,
             false,
             None,
         )
@@ -1432,6 +1495,10 @@ impl<'a> VM<'a> {
         // `vm.state_gas_used`, so the revert restore in `handle_return_create`
         // keeps the parent's pre-CREATE intrinsic without re-refunding it.
         new_call_frame.state_gas_used_at_entry = self.state_gas_used;
+        new_call_frame.frame_context_checkpoint = self
+            .frame_tx_context
+            .as_ref()
+            .map(FrameTxContext::checkpoint);
         // EIP-8037 (#3002): thread the pre-mutation target-alive flag to the
         // success arm of `handle_return_create`.
         new_call_frame.target_alive = target_alive;
@@ -1555,6 +1622,7 @@ impl<'a> VM<'a> {
             ret_size,
             bytecode,
             is_precompile,
+            is_delegation_7702,
             new_account_charged,
             callcode_target,
         )
@@ -1579,6 +1647,7 @@ impl<'a> VM<'a> {
         ret_size: usize,
         bytecode: Option<Code>,
         is_precompile: bool,
+        is_delegation_7702: bool,
         new_account_charged: bool,
         callcode_target: Option<Address>,
     ) -> Result<OpcodeResult, VMError> {
@@ -1607,6 +1676,22 @@ impl<'a> VM<'a> {
         if new_depth > 1024 {
             self.refund_new_account_state_gas(new_account_charged)?;
             self.early_revert_message_call(gas_limit, "MaxDepth")?;
+            return Ok(OpcodeResult::Continue);
+        }
+
+        // EIP-8141: a protocol verifier is claim-only. A message call to one halts in
+        // the called context: the callee consumes the gas forwarded to it, nothing
+        // is transferred, and the instruction pushes 0. A call to an account that
+        // delegates to one is not a call to it, and executes nothing.
+        if !is_delegation_7702
+            && self.env.config.fork >= Fork::Hegota
+            && ethrex_common::types::is_protocol_verifier(&code_address)
+        {
+            if let Some(recorder) = self.db.bal_recorder.as_mut() {
+                recorder.record_touched_address(code_address);
+            }
+            self.refund_new_account_state_gas(new_account_charged)?;
+            self.current_call_frame.stack.push(FAIL)?;
             return Ok(OpcodeResult::Continue);
         }
 
@@ -1728,9 +1813,17 @@ impl<'a> VM<'a> {
             let settle_res: Result<(), VMError> =
                 (|| {
                     // The precompile reads the arguments in place in the caller's memory.
-                    let mut ctx_result = guard.vm.execute_precompile_exclusive(
+                    let input = guard.vm.ecrecover_input(code_address, &calldata)?;
+                    let ctx_result = guard.vm.execute_precompile_exclusive(
                         code_address,
                         calldata,
+                        gas_limit,
+                        &mut gas_remaining,
+                    )?;
+                    let mut ctx_result = guard.vm.check_ecrecover_signer_code(
+                        code_address,
+                        input,
+                        ctx_result,
                         gas_limit,
                         &mut gas_remaining,
                     )?;
@@ -1944,6 +2037,10 @@ impl<'a> VM<'a> {
             new_call_frame.journal_checkpoint = self.state_journal.checkpoint(bal_checkpoint);
             new_call_frame.state_gas_used_at_entry = self.state_gas_used;
             new_call_frame.new_account_state_gas_charged = new_account_charged;
+            new_call_frame.frame_context_checkpoint = self
+                .frame_tx_context
+                .as_ref()
+                .map(FrameTxContext::checkpoint);
 
             self.add_callframe(new_call_frame);
 
