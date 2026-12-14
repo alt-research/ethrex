@@ -1,5 +1,16 @@
 # ETH2030 on Ethrex
 
+## 2026-12-14 · Hegotá and Orbit pairing
+
+The [pairing report](eth2030/evidence/2026-12-14/pairing.md) covers two
+isolated EL instances, eight payloads across activation and native Orbit
+state comparisons against the Heze and PQ reference. The upgrade retained
+25 validator registrations and one builder registration. The 12 core
+members stayed fixed, and three of four Orbit seats changed between
+epochs 2 and 3. The native D04 control reached finalized epoch 2 with
+33 validators. The public beacon-node schema and live fork transition
+remain open.
+
 ## 2026-12-14 · Hegotá devnet-0 integration
 
 The [unmodified EF control](eth2030/evidence/2026-12-14/hegota.md) passed all
@@ -13,7 +24,7 @@ The final combined suites matched the control. State passed 107,875 cases,
 Blockchain passed 18,456 files, and Engine passed 122,331 cases in each of
 normal and strict modes. All Hegotá file and case-ID digests matched.
 The four library suites passed 1,023 tests and the filtered integration
-suite passed 269. Independent consensus-client pairing remains open.
+suite passed 269. Live public consensus-client pairing remains open.
 
 ## 2026-12-14 · Hegotá devnet-0 control
 

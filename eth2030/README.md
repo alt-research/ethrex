@@ -1,6 +1,6 @@
 # ETH2030 on Ethrex
 
-[Verified scope](../STATUS.md) | [Development checklist](../CHECK.md)
+[Verified scope](../STATUS.md) | [Development checklist](../CHECK.md) | [Hegotá and PQ-Orbit pairing](evidence/2026-12-14/pairing.md)
 
 This experimental Rust execution client runs **fresh private D04 networks** with the Lighthouse Orbit beacon node and native validator client. The EL operates on public data. Lighthouse owns the validator keys, scheduling, SSZ transitions, fork choice and finality. Test funds only.
 

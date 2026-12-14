@@ -16,16 +16,17 @@
 ## Hegotá and PQ-Orbit pairing
 
 - [x] Publish the qualified EL baseline and verify the remote default branch.
-- [ ] Run the native Lighthouse Orbit lifecycle against the merged EL with fresh test identities.
-- [ ] Exercise the public Hegotá transition over authenticated Engine RPC and compare registration handling against Heze.
-- [ ] Verify the public/private boundary, record the results and document any remaining gaps.
+- [x] Run the native Lighthouse Orbit lifecycle against the merged EL with fresh test identities.
+- [x] Exercise the public Hegotá transition over authenticated Engine RPC and compare registration handling against Heze.
+- [x] Verify the public/private boundary, record the results and document any remaining gaps.
 
 ## Upstream Hegotá integration
 
 - [x] Reproduce the upstream EF suites on `0972f6abe` and record case IDs, counts and skips separately from D04.
 - [x] Compare the product workspace to the PR base and the pinned upstream reference. Verify Frame execution, fee accounting and public registration queues.
 - [x] Run the fork transition, standard and strict Engine suites on the integrated execution layer.
-- [ ] Run independent CL pairings and verify registration consumption across the transition.
+- [x] Check actual Engine output with the Heze reference and the detached Lighthouse Orbit module.
+- [ ] Wire the 72/36-byte preparation schema into a separate live beacon-node fork profile. Run independent CL peers across activation, verify canonical registration consumption, and observe public PQ finality.
 
 ## December 14 research review
 
