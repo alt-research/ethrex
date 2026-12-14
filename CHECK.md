@@ -9,8 +9,8 @@
 ## Hegotá devnet-0 execution
 
 - [x] Pin upstream and verify the official base and Hegotá fixture archives.
-- [ ] Run state, blockchain, Engine and strict Engine on unmodified upstream.
-- [ ] Integrate the upstream test tooling and execution changes in stages after the baseline passes.
+- [x] Run state, blockchain, Engine and strict Engine on unmodified upstream.
+- [x] Integrate the upstream test tooling and execution changes in stages after the baseline passes.
 - [ ] Verify the integrated EF suites, request isolation and product regressions.
 
 ## Upstream Hegotá integration

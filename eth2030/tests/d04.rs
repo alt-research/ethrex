@@ -151,6 +151,7 @@ async fn build_import_drain() -> eyre::Result<()> {
     Manifest::new(&g, root, 12, 4).activate(&g)?;
     assert!(orbit::active(1.into(), Fork::Amsterdam).is_none());
     assert!(orbit::active(31580.into(), Fork::Osaka).is_none());
+    assert!(orbit::active(31580.into(), Fork::Hegota).is_none());
     let store = init_store("memory", g.clone()).await?;
     let builder = Blockchain::new(store.clone(), BlockchainOptions::default());
     let other = init_store("memory", g.clone()).await?;

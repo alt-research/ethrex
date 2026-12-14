@@ -1,5 +1,14 @@
 # ETH2030 on Ethrex
 
+## 2026-12-14 · Hegotá devnet-0 integration
+
+The [unmodified EF control](eth2030/evidence/2026-12-14/hegota.md) passed all
+four execution suites. Merge `bde3e455f` brings upstream `0972f6abe` onto
+ETH2030 after the D04 genesis freeze. Two failing EIP-8141 fixtures exposed
+a slot warmth rollback error during integration. The fix passed all 231
+Frame Blockchain files. The locked product build and nine product tests
+passed, including the two-block EIP-8483 dequeue and D04 isolation tests.
+
 ## 2026-12-14 · Hegotá devnet-0 control
 
 The [pinned upstream control](eth2030/evidence/2026-12-14/hegota.md)
