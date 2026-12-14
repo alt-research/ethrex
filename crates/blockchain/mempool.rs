@@ -4954,8 +4954,8 @@ mod tests {
         let low_frame = Transaction::FrameTransaction(ethrex_common::types::FrameTransaction {
             nonce: 0,
             sender,
-            max_fee_per_gas: 500,
-            max_priority_fee_per_gas: 50,
+            max_fee: U256::from(500),
+            max_priority_fee_per_gas: U256::from(50),
             ..Default::default()
         });
         let low_frame_hash = low_frame.hash(&NativeCrypto);
@@ -4976,8 +4976,8 @@ mod tests {
         let bumped_frame = Transaction::FrameTransaction(ethrex_common::types::FrameTransaction {
             nonce: 0,
             sender,
-            max_fee_per_gas: 1_100,
-            max_priority_fee_per_gas: 110,
+            max_fee: U256::from(1_100),
+            max_priority_fee_per_gas: U256::from(110),
             ..Default::default()
         });
         let bumped_frame_hash = bumped_frame.hash(&NativeCrypto);

@@ -1709,7 +1709,7 @@ mod test {
             for frame in frames {
                 Encoder::new(&mut body)
                     .encode_field(&frame.status)
-                    .encode_field(&frame.gas_used)
+                    .encode_field(&(frame.gas_used, frame.state_gas_used))
                     .encode_field(&frame.logs)
                     .finish();
             }
@@ -1833,11 +1833,13 @@ mod test {
                     FrameReceipt {
                         status: FRAME_RECEIPT_STATUS_SUCCESS,
                         gas_used: 500_000,
+                        state_gas_used: 0,
                         logs: logs_med,
                     },
                     FrameReceipt {
                         status: FRAME_RECEIPT_STATUS_SUCCESS,
                         gas_used: 1_000_000,
+                        state_gas_used: 25_000,
                         logs: logs_large[..4].to_vec(),
                     },
                 ]),
