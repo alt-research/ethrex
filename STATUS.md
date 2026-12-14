@@ -1,5 +1,20 @@
 # ETH2030 on Ethrex
 
+## 2026-12-14 · Runbook verification
+
+The [Chinese engineering handbook](eth2030/docs/zh-CN/README.md) covers the
+product architecture, protocol, reproducible lab, evidence and release criteria.
+A third fresh network ran the committed client at `7635811` with Lighthouse
+`v8.4.0-rc.0-1658d7d`. The Go lab tree was unchanged between `4be54064` and
+the checkout used here at `73c8a9b0`. Formatting, build, seven tests and Clippy passed.
+
+The [new trace](eth2030/evidence/2026-12-14/runbook/trace.json) records a successful
+EL restart at slot 8, growth from 32 to 33 registry entries at slot 32 and finalized
+epoch 2. The EL sample at slot 30 was one block behind and caught up at slot 31.
+The [reopen audit](eth2030/evidence/2026-12-14/runbook/audit.json) verified 36 links,
+37 sampled heads and two successful receipts. The new authority was never started
+for ordinary duties. The first two runs are described separately below.
+
 ## 2026-12-14 · Private D04 milestone
 
 This branch adds a separately built Rust L1 product based on lambdaclass/ethrex
